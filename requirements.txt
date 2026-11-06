@@ -1,0 +1,29 @@
+# PCB AOI project - Python 3.11 (conda env: pcb_aoi)
+# Install: pip install -r requirements.txt
+#
+# GPU (NVIDIA) users: install torch for your CUDA version FIRST,
+# then run the command above. See https://pytorch.org/get-started/locally/
+
+# Deep learning / YOLO
+torch>=2.2
+torchvision>=0.17
+ultralytics>=8.3
+
+# Image processing
+opencv-python>=4.8
+pillow>=10.0
+
+# Data handling / analysis
+numpy>=1.26
+pandas>=2.0
+scikit-learn>=1.3
+pyyaml>=6.0
+tqdm>=4.66
+
+# Visualization
+matplotlib>=3.8
+seaborn>=0.13
+
+# Jupyter notebook
+jupyter
+ipykernel
