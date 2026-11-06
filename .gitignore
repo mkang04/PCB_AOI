@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+
+# 데이터 / 모델 (용량 큰 파일은 공유 드라이브 사용)
+data/
+datasets/
+*.pt
+*.pth
+*.onnx
+*.h5
+runs/
+outputs/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 환경 변수
+.env
