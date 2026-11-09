@@ -1,0 +1,1062 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCB 불량 찾기 연습</title>
+<style>
+  :root {
+    --bg: #0c0e13;
+    --panel: #14171f;
+    --panel-2: #1a1e28;
+    --panel-3: #222736;
+    --border: #262c3a;
+    --border-2: #323a4d;
+    --text: #e8eaf0;
+    --muted: #8d95a8;
+    --dim: #5d6579;
+    --accent: #7c9cff;
+    --accent-2: #5b7cf0;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+    --gt: #22d3ee;
+    --canvas: #090b0f;
+    --radius: 14px;
+    --font: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text); font-family: var(--font);
+    font-size: 14px; line-height: 1.5;
+    display: grid; grid-template-rows: auto minmax(0, 1fr);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  kbd {
+    font-family: inherit; font-size: 11px; font-weight: 600;
+    padding: 1px 6px; border-radius: 5px;
+    background: var(--panel-3); border: 1px solid var(--border-2); border-bottom-width: 2px;
+    color: var(--text);
+  }
+  .muted { color: var(--muted); font-weight: 400; }
+
+  /* ---------- 헤더 */
+  header {
+    display: flex; align-items: center; gap: 20px;
+    padding: 12px 20px; border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, #11141b, var(--bg));
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 10px; flex: none;
+    display: grid; place-items: center; font-weight: 800; font-size: 12px; letter-spacing: .5px;
+    background: linear-gradient(135deg, var(--accent), #a78bfa); color: #0c0e13;
+  }
+  .title { font-size: 16px; font-weight: 700; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .head-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+  .seg {
+    display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px;
+    background: var(--panel); border: 1px solid var(--border);
+  }
+  .seg button {
+    border: 0; background: transparent; padding: 6px 12px; border-radius: 7px;
+    color: var(--muted); font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: var(--panel-3); color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,.04) inset; }
+  .seg button span { font-size: 11px; color: var(--dim); font-weight: 500; }
+  .seg.small button { padding: 4px 10px; font-size: 12px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
+    border-radius: 10px; background: var(--panel); border: 1px solid var(--border);
+    font-size: 13px; color: var(--muted); white-space: nowrap;
+  }
+  .pill b { color: var(--text); font-weight: 600; }
+  button.pill:hover { border-color: var(--border-2); color: var(--text); }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel); font-weight: 700; color: var(--muted);
+  }
+  .icon-btn:hover { color: var(--text); border-color: var(--border-2); }
+
+  /* ---------- 레이아웃 */
+  main {
+    display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px;
+    padding: 16px; min-height: 0;
+  }
+  .viewer { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+  .stage { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; min-height: 0; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden;
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 0 12px 0 14px; border-bottom: 1px solid var(--border); height: 52px; flex: none;
+  }
+  .ph-title { display: flex; align-items: center; gap: 8px; font-weight: 700; white-space: nowrap; }
+  .ph-title .muted { font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .canvas-wrap { position: relative; flex: 1; min-height: 0; background: var(--canvas); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #cvL { cursor: grab; }
+  #cvR { cursor: crosshair; }
+  canvas.pan, #cvL.pan { cursor: grab; }
+  canvas.grabbing { cursor: grabbing !important; }
+  .graded #cvR { cursor: default; }
+
+  .cur-cls {
+    display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px; border-radius: 8px;
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .cur-cls .k {
+    width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
+    background: var(--c); color: #0c0e13; font-size: 11px; font-weight: 800;
+  }
+  .badge-graded {
+    position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: rgba(12, 14, 19, .85); border: 1px solid var(--border-2); backdrop-filter: blur(6px);
+    pointer-events: none;
+  }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 8px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .keys { display: flex; gap: 14px; flex-wrap: wrap; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; }
+  .lg { display: inline-flex; align-items: center; gap: 6px; }
+  .lg i { width: 14px; height: 10px; border-radius: 2px; border: 2px solid var(--c); }
+  .lg i.dash { border-style: dashed; }
+  .zoom { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .zoom .pill { height: 28px; font-size: 12px; }
+  #coord { font-variant-numeric: tabular-nums; min-width: 92px; text-align: right; }
+
+  /* ---------- 사이드바 */
+  aside { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .side-scroll { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; min-height: 0; flex: 1; padding-right: 2px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+  .card h3 {
+    margin: 0 0 10px; font-size: 12px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .6px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .card h3 .hint { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--dim); }
+
+  .class-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .cls {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
+    border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2);
+    transition: border-color .12s, background .12s;
+  }
+  .cls:hover { border-color: var(--border-2); background: var(--panel-3); }
+  .cls .k {
+    width: 24px; height: 24px; border-radius: 7px; flex: none; display: grid; place-items: center;
+    font-size: 12px; font-weight: 800; color: #0c0e13; background: var(--c);
+  }
+  .cls b { display: block; font-size: 13px; font-weight: 600; line-height: 1.2; }
+  .cls small { display: block; font-size: 11px; color: var(--muted); line-height: 1.3; }
+  .cls.on {
+    border-color: var(--c);
+    background: color-mix(in srgb, var(--c) 13%, var(--panel-2));
+    box-shadow: 0 0 0 1px var(--c) inset;
+  }
+  .note { margin: 10px 0 0; font-size: 12px; color: var(--dim); display: flex; gap: 6px; align-items: center; }
+  .note .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; vertical-align: -1px; }
+
+  #classDetail { border-top: 3px solid var(--c); }
+  .cd-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+  .cd-title { font-size: 17px; font-weight: 700; }
+  .cd-ko { color: var(--c); font-weight: 600; font-size: 14px; }
+  .cd-sum { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+  dl { margin: 0; display: grid; gap: 8px; }
+  dt { font-size: 11px; font-weight: 700; color: var(--dim); letter-spacing: .3px; }
+  dd { margin: 1px 0 0; font-size: 13px; color: #cfd3de; }
+  dd.confuse {
+    padding: 8px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+  }
+
+  .empty { color: var(--muted); font-size: 13px; padding: 14px 4px; text-align: center; }
+  .empty b { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+  .box-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .box-list li {
+    display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 10px; border-radius: 9px;
+    background: var(--panel-2); border: 1px solid transparent; font-size: 13px;
+  }
+  .box-list li { cursor: pointer; }
+  .box-list li:hover { border-color: var(--border-2); }
+  .box-list li.sel {
+    border-color: var(--c);
+    background: color-mix(in srgb, var(--c) 14%, var(--panel-2));
+  }
+  .box-list .sw { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+  .box-list .meta { margin-left: auto; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .x-btn {
+    border: 0; background: transparent; color: var(--dim); width: 24px; height: 24px; border-radius: 6px; font-size: 15px;
+  }
+  .x-btn:hover { background: var(--panel-3); color: var(--bad); }
+
+  /* 채점 결과 */
+  .score-row { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+  .ring {
+    --p: 0; --rc: var(--ok);
+    width: 84px; height: 84px; border-radius: 50%; flex: none; position: relative;
+    background: conic-gradient(var(--rc) calc(var(--p) * 1%), var(--panel-3) 0);
+    display: grid; place-items: center;
+  }
+  .ring::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--panel); }
+  .ring span { position: relative; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .ring small { position: relative; font-size: 11px; color: var(--muted); margin-left: 1px; }
+  .score-msg b { display: block; font-size: 15px; }
+  .score-msg span { font-size: 12px; color: var(--muted); }
+  .chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  .chip {
+    padding: 8px 6px; border-radius: 10px; text-align: center; background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .chip b { display: block; font-size: 18px; line-height: 1.2; color: var(--c); font-variant-numeric: tabular-nums; }
+  .chip span { font-size: 11px; color: var(--muted); }
+  .fb-list { display: grid; gap: 6px; }
+  .fb {
+    padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border);
+    border-left: 3px solid var(--c); cursor: pointer; transition: background .12s;
+  }
+  .fb:hover { background: var(--panel-3); }
+  .fb-top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+  .tag {
+    font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 5px;
+    color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent);
+  }
+  .fb-title { font-size: 13px; font-weight: 600; }
+  .fb p { margin: 2px 0 0; font-size: 12px; color: #b8bdca; }
+  .fb p em { font-style: normal; color: var(--muted); }
+  .fb-ok { font-size: 12px; color: var(--muted); padding: 2px 2px 0; }
+
+  .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .btn {
+    height: 42px; border-radius: 11px; border: 1px solid var(--border-2); background: var(--panel-2);
+    font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: background .12s, border-color .12s, opacity .12s;
+  }
+  .btn:hover { background: var(--panel-3); }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.primary {
+    grid-column: 1 / -1; height: 46px; border: 0; color: #0b0d12; font-size: 14px;
+    background: linear-gradient(180deg, #8fa9ff, var(--accent-2));
+  }
+  .btn.primary:hover { filter: brightness(1.07); }
+  .btn.primary kbd { background: rgba(11,13,18,.18); border-color: rgba(11,13,18,.25); color: #0b0d12; }
+  .btn[hidden] { display: none; }
+
+  /* 모달 */
+  .modal {
+    position: fixed; inset: 0; background: rgba(5, 6, 9, .66); backdrop-filter: blur(4px);
+    display: grid; place-items: center; z-index: 10; padding: 16px;
+  }
+  .modal[hidden] { display: none; }
+  .modal-card {
+    width: min(620px, 100%); max-height: 86vh; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--border-2); border-radius: 18px; padding: 24px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.5);
+  }
+  .modal-card h2 { margin: 0 0 4px; font-size: 20px; }
+  .modal-card h4 { margin: 18px 0 8px; font-size: 13px; color: var(--muted); }
+  .modal-card p { margin: 0 0 8px; color: #c4c9d5; }
+  .steps { margin: 0; padding-left: 20px; color: #c4c9d5; display: grid; gap: 4px; }
+  .kgrid { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; color: #c4c9d5; }
+  .kgrid > span:nth-child(odd) { text-align: right; white-space: nowrap; }
+  .modal-foot { display: flex; justify-content: flex-end; margin-top: 20px; }
+  .modal-foot .btn { padding: 0 20px; }
+
+  .bar-row { display: grid; grid-template-columns: 170px 1fr 80px; align-items: center; gap: 10px; font-size: 13px; margin-bottom: 6px; }
+  .bar { height: 8px; border-radius: 99px; background: var(--panel-3); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: var(--c); }
+  .bar-row .v { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .stat-top { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 6px; }
+
+  @media (max-width: 1100px) {
+    body { height: auto; }
+    main { grid-template-columns: 1fr; }
+    .stage { height: 62vh; }
+    .side-scroll { overflow: visible; }
+    header { flex-wrap: wrap; }
+  }
+  @media (max-width: 640px) {
+    main { padding: 10px; }
+    .stage { grid-template-columns: 1fr; height: auto; }
+    .stage .panel { height: 46vh; }
+    .head-right { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">AOI</div>
+    <div>
+      <div class="title">PCB 불량 찾기 연습</div>
+      <div class="sub">DeepPCB · 정상 기판과 비교해서 불량을 찾아 박스로 표시해 보세요</div>
+    </div>
+  </div>
+  <div class="seg" id="splitSeg">
+    <button data-split="trainval">연습 문제 <span></span></button>
+    <button data-split="test">시험 문제 <span></span></button>
+  </div>
+  <div class="head-right">
+    <div class="pill" id="probPill">불러오는 중…</div>
+    <button class="pill" id="statsBtn" title="이번 세션 통계">푼 문제 <b>0</b> · 평균 <b>–</b></button>
+    <button class="icon-btn" id="helpBtn" title="사용 방법 (?)">?</button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="viewer">
+    <div class="stage">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="ph-title"><span class="dot" style="background: var(--muted)"></span>템플릿 <span class="muted">정상 기판</span></div>
+          <div class="seg small" id="leftSeg">
+            <button data-mode="temp">원본</button>
+            <button data-mode="diff">차이 영상 <kbd>D</kbd></button>
+          </div>
+        </div>
+        <div class="canvas-wrap"><canvas id="cvL" data-side="left"></canvas></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="ph-title"><span class="dot" style="background: var(--accent)"></span>테스트 <span class="muted">여기에 박스를 그리세요</span></div>
+          <div class="cur-cls" id="curCls"></div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="cvR" data-side="right"></canvas>
+          <div class="badge-graded" id="gradedBadge" hidden>채점 완료 · <kbd>N</kbd> 다음 문제</div>
+        </div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="keys" id="keysHint">
+        <span><kbd>드래그</kbd> 박스 그리기</span>
+        <span><kbd>클릭</kbd> 박스 선택 · <kbd>X</kbd> 선택 삭제</span>
+        <span><kbd>1</kbd>–<kbd>6</kbd> 종류</span>
+        <span><kbd>휠</kbd> 확대</span>
+        <span><kbd>Space</kbd>+드래그 · 우클릭 드래그 이동</span>
+      </div>
+      <div class="legend" id="legend" hidden>
+        <span class="lg"><i style="--c: var(--ok)"></i>정답</span>
+        <span class="lg"><i style="--c: var(--warn)"></i>종류 틀림</span>
+        <span class="lg"><i style="--c: var(--bad)"></i>오탐</span>
+        <span class="lg"><i class="dash" style="--c: var(--bad)"></i>놓침</span>
+        <span class="lg"><i class="dash" style="--c: var(--gt)"></i>정답 위치</span>
+      </div>
+      <div class="zoom">
+        <span id="coord">–</span>
+        <button class="pill" id="fitBtn" title="화면 맞춤 (F)">100%</button>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="side-scroll">
+      <section class="card">
+        <h3>불량 종류 <span class="hint">숫자키 1–6</span></h3>
+        <div class="class-grid" id="classGrid"></div>
+        <p class="note">
+          <span class="sw" style="background:#111;border:1px solid #444"></span> 검은색 = 구리 배선
+          <span class="sw" style="background:#fff;margin-left:8px"></span> 흰색 = 기판 바탕
+        </p>
+      </section>
+      <section class="card" id="classDetail"></section>
+      <section class="card" id="workPanel"></section>
+    </div>
+    <div class="actions">
+      <button class="btn" id="undoBtn">되돌리기 <kbd>Z</kbd></button>
+      <button class="btn" id="delSelBtn">선택 삭제 <kbd>X</kbd></button>
+      <button class="btn" id="clearBtn">전체 삭제 <kbd>Del</kbd></button>
+      <button class="btn primary" id="submitBtn">채점하기 <kbd>Enter</kbd></button>
+      <button class="btn primary" id="nextBtn" hidden>다음 문제 <kbd>N</kbd></button>
+    </div>
+  </aside>
+</main>
+
+<div class="modal" id="helpModal" hidden>
+  <div class="modal-card">
+    <h2>사용 방법</h2>
+    <p class="muted">왼쪽 정상 기판(템플릿)과 오른쪽 검사 기판(테스트)을 비교해서, 다른 곳을 찾아 박스로 표시하는 연습입니다.</p>
+    <h4>진행 순서</h4>
+    <ol class="steps">
+      <li>오른쪽 패널에서 불량 종류를 고릅니다. (숫자키 1–6 또는 클릭)</li>
+      <li>테스트 이미지에서 불량 부분을 마우스로 드래그해 박스를 그립니다.</li>
+      <li>다 찾았으면 <kbd>Enter</kbd>로 채점합니다. 틀린 부분은 이유와 함께 알려 줍니다.</li>
+      <li><kbd>N</kbd>으로 다음 문제로 넘어갑니다.</li>
+    </ol>
+    <h4>채점 기준 (DeepPCB 공식 평가와 동일)</h4>
+    <p>내 박스가 정답 박스와 <b>IoU 0.33보다 많이</b> 겹치고 <b>종류까지 같으면</b> 정답입니다. 점수는 F-score × 100입니다. 많이 그리면 오탐 감점, 적게 그리면 놓침 감점이 커집니다.</p>
+    <h4>단축키</h4>
+    <div class="kgrid">
+      <span><kbd>1</kbd>–<kbd>6</kbd></span><span>불량 종류 선택</span>
+      <span><kbd>클릭</kbd></span><span>그려 둔 박스 선택 (빈 곳 클릭 또는 <kbd>Esc</kbd>로 선택 해제)</span>
+      <span><kbd>X</kbd></span><span>선택한 박스만 삭제</span>
+      <span><kbd>Delete</kbd></span><span>박스 전체 삭제</span>
+      <span><kbd>Z</kbd></span><span>마지막에 그린 박스 지우기</span>
+      <span><kbd>Enter</kbd></span><span>채점 (채점 후에는 다음 문제)</span>
+      <span><kbd>N</kbd></span><span>다음 문제</span>
+      <span><kbd>D</kbd></span><span>왼쪽을 차이 영상(|템플릿 − 테스트|)으로 바꾸기 — 힌트</span>
+      <span><kbd>휠</kbd></span><span>확대 / 축소 (두 이미지가 함께 움직임)</span>
+      <span><kbd>Space</kbd>+드래그</span><span>화면 이동 (우클릭 드래그, 왼쪽 이미지 드래그도 가능)</span>
+      <span><kbd>F</kbd></span><span>화면 맞춤</span>
+      <span><kbd>?</kbd></span><span>이 도움말</span>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>시작하기</button></div>
+  </div>
+</div>
+
+<div class="modal" id="statsModal" hidden>
+  <div class="modal-card">
+    <h2>이번 세션 통계</h2>
+    <div id="statsBody"></div>
+    <div class="modal-foot"><button class="btn" data-close>닫기</button></div>
+  </div>
+</div>
+
+<script>
+const IMG = 640;
+const COLORS = { ok: "#22c55e", warn: "#f59e0b", bad: "#ef4444", gt: "#22d3ee", accent: "#7c9cff" };
+const $ = (id) => document.getElementById(id);
+const cvL = $("cvL"), cvR = $("cvR");
+
+// 앱 상태
+const S = {
+  meta: null, classes: {},
+  split: "trainval", pos: { trainval: 0, test: 0 },
+  item: null, imgs: { temp: null, test: null, diff: null },
+  leftMode: "temp", cls: 1,
+  boxes: [], result: null, sel: null,
+  view: { scale: 1, ox: 0, oy: 0, fit: 1 },
+  hover: null, drawing: null, panning: null, spaceDown: false, hl: null,
+  history: [], stats: { gt: {}, hit: {}, conf: {} },
+  loading: false,
+};
+
+// ---------------------------------------------------------------- 유틸
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+function textOn(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return lum > 150 ? "#0c0e13" : "#ffffff";
+}
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = reject;
+    im.src = src;
+  });
+}
+function scoreColor(s) { return s >= 80 ? COLORS.ok : s >= 50 ? COLORS.warn : COLORS.bad; }
+
+// ---------------------------------------------------------------- 데이터
+async function init() {
+  S.meta = await (await fetch("/api/meta")).json();
+  S.meta.classes.forEach((c) => (S.classes[c.id] = c));
+  document.querySelectorAll("#splitSeg button").forEach((b) => {
+    b.querySelector("span").textContent = S.meta.splits[b.dataset.split];
+    b.onclick = () => switchSplit(b.dataset.split);
+  });
+  buildClassGrid();
+  bindEvents();
+  const ro = new ResizeObserver(resizeCanvases);
+  ro.observe(cvL.parentElement);
+  ro.observe(cvR.parentElement);
+  resizeCanvases();
+  await loadItem();
+  try {
+    if (!localStorage.getItem("labelQuizHelpSeen")) {
+      openModal("helpModal");
+      localStorage.setItem("labelQuizHelpSeen", "1");
+    }
+  } catch (e) { /* 저장소를 못 쓰는 환경이면 무시 */ }
+}
+
+async function loadItem() {
+  if (S.loading) return;
+  S.loading = true;
+  try {
+    const sp = S.split;
+    const item = await (await fetch(`/api/item?split=${sp}&p=${S.pos[sp]}`)).json();
+    const base = `/api/image?split=${sp}&p=${item.p}`;
+    const [temp, test] = await Promise.all([loadImage(base + "&kind=temp"), loadImage(base + "&kind=test")]);
+    Object.assign(S, { item, imgs: { temp, test, diff: null }, boxes: [], result: null, sel: null, hl: null, leftMode: "temp" });
+    fitView();
+    renderAll();
+  } finally {
+    S.loading = false;
+  }
+}
+
+async function ensureDiff() {
+  if (!S.imgs.diff && S.item) {
+    S.imgs.diff = await loadImage(`/api/image?split=${S.item.split}&p=${S.item.p}&kind=diff`);
+  }
+  render();
+}
+
+async function submit() {
+  if (S.result || !S.item || S.loading) return;
+  const res = await fetch("/api/grade", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ split: S.item.split, p: S.item.p, boxes: S.boxes }),
+  });
+  S.result = await res.json();
+  S.hover = null;
+  S.sel = null;
+  updateStats();
+  renderAll();
+}
+
+function next() {
+  if (!S.item || S.loading) return;
+  S.pos[S.split] = (S.item.p + 1) % S.item.total;
+  loadItem();
+}
+
+function switchSplit(split) {
+  if (split === S.split) return;
+  S.split = split;
+  loadItem();
+}
+
+function updateStats() {
+  const r = S.result, st = S.stats;
+  r.gt.forEach((g) => {
+    st.gt[g.cls] = (st.gt[g.cls] || 0) + 1;
+    if (g.matched_user !== null) {
+      const mine = S.boxes[g.matched_user].cls;
+      if (mine === g.cls) st.hit[g.cls] = (st.hit[g.cls] || 0) + 1;
+      else { const k = `${g.cls}>${mine}`; st.conf[k] = (st.conf[k] || 0) + 1; }
+    }
+  });
+  S.history.push({ id: S.item.id, score: r.score });
+}
+
+// ---------------------------------------------------------------- 편집
+function selectClass(id) { S.cls = id; renderClassUI(); render(); }
+function undo() {
+  if (S.result || !S.boxes.length) return;
+  S.boxes.pop();
+  if (S.sel !== null && S.sel >= S.boxes.length) S.sel = null;
+  S.hl = null;
+  renderAll();
+}
+function clearBoxes() { if (!S.result && S.boxes.length) { S.boxes = []; S.sel = null; S.hl = null; renderAll(); } }
+function removeBox(i) {
+  if (S.result || i === null || i < 0 || i >= S.boxes.length) return;
+  S.boxes.splice(i, 1);
+  // 선택 인덱스가 지운 박스 뒤에 있었으면 한 칸 당김
+  if (S.sel === i) S.sel = null;
+  else if (S.sel !== null && S.sel > i) S.sel -= 1;
+  S.hl = null;
+  renderAll();
+}
+function deleteSelected() { if (S.sel !== null) removeBox(S.sel); }
+function selectBox(i) { S.sel = i; renderAll(); }
+
+// 클릭한 위치에 있는 박스 찾기 (여러 개가 겹치면 가장 작은 박스)
+function hitBox(x, y) {
+  const tol = 3 / S.view.scale;
+  let best = null, bestArea = Infinity;
+  S.boxes.forEach((b, i) => {
+    const [x1, y1, x2, y2] = b.box;
+    if (x >= x1 - tol && x <= x2 + tol && y >= y1 - tol && y <= y2 + tol) {
+      const area = (x2 - x1) * (y2 - y1);
+      if (area < bestArea) { best = i; bestArea = area; }
+    }
+  });
+  return best;
+}
+function setLeftMode(mode) {
+  S.leftMode = mode;
+  document.querySelectorAll("#leftSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  if (mode === "diff") ensureDiff(); else render();
+}
+
+// ---------------------------------------------------------------- 보기(확대/이동)
+function resizeCanvases() {
+  const dpr = window.devicePixelRatio || 1;
+  for (const c of [cvL, cvR]) {
+    const r = c.getBoundingClientRect();
+    c.width = Math.max(1, Math.round(r.width * dpr));
+    c.height = Math.max(1, Math.round(r.height * dpr));
+    c._w = r.width; c._h = r.height;
+    c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  const atFit = Math.abs(S.view.scale - S.view.fit) < 1e-6;
+  const oldFit = S.view.fit;
+  S.view.fit = Math.min(cvR._w, cvR._h) / IMG * 0.96;
+  if (atFit || !oldFit) fitView();
+  render();
+}
+function fitView() {
+  const w = cvR._w || 1, h = cvR._h || 1;
+  const s = Math.min(w, h) / IMG * 0.96;
+  S.view = { scale: s, fit: s, ox: (w - IMG * s) / 2, oy: (h - IMG * s) / 2 };
+  updateZoomLabel();
+}
+function zoomAt(mx, my, newScale) {
+  const v = S.view;
+  const ns = clamp(newScale, v.fit * 0.8, v.fit * 16);
+  const k = ns / v.scale;
+  v.ox = mx - (mx - v.ox) * k;
+  v.oy = my - (my - v.oy) * k;
+  v.scale = ns;
+  updateZoomLabel();
+}
+function focusBox(box) {
+  const v = S.view;
+  const bw = box[2] - box[0], bh = box[3] - box[1];
+  const target = Math.min(cvR._w / (bw * 5), cvR._h / (bh * 5));
+  v.scale = clamp(target, v.fit * 2, v.fit * 8);
+  v.ox = cvR._w / 2 - ((box[0] + box[2]) / 2) * v.scale;
+  v.oy = cvR._h / 2 - ((box[1] + box[3]) / 2) * v.scale;
+  updateZoomLabel();
+  render();
+}
+function updateZoomLabel() { $("fitBtn").textContent = Math.round((S.view.scale / S.view.fit) * 100) + "%"; }
+
+// ---------------------------------------------------------------- 캔버스 그리기
+function render() { drawPanel(cvL, "left"); drawPanel(cvR, "right"); }
+
+function drawPanel(c, side) {
+  const ctx = c.getContext("2d");
+  const v = S.view;
+  ctx.fillStyle = "#090b0f";
+  ctx.fillRect(0, 0, c._w, c._h);
+  const img = side === "right" ? S.imgs.test : (S.leftMode === "diff" ? S.imgs.diff : S.imgs.temp);
+  if (img) {
+    ctx.imageSmoothingEnabled = v.scale / v.fit < 2.5;
+    ctx.drawImage(img, v.ox, v.oy, IMG * v.scale, IMG * v.scale);
+    ctx.strokeStyle = "rgba(255,255,255,.08)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(v.ox - 0.5, v.oy - 0.5, IMG * v.scale + 1, IMG * v.scale + 1);
+  }
+
+  if (!S.result) {
+    S.boxes.forEach((b, i) => {
+      const c0 = S.classes[b.cls].color;
+      const hl = S.hl && S.hl.type === "user" && S.hl.i === i;
+      const sel = S.sel === i;
+      if (side === "right") {
+        drawBox(ctx, b.box, c0, sel ? `선택됨 · ${S.classes[b.cls].name}` : S.classes[b.cls].name,
+          { fill: hl || sel, lw: hl || sel ? 3 : 2, selected: sel });
+      }
+      else drawBox(ctx, b.box, c0, null, { alpha: 0.55, lw: 1.5 });
+    });
+    if (S.drawing && side === "right") {
+      const d = S.drawing;
+      const box = [Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.max(d.x0, d.x1), Math.max(d.y0, d.y1)];
+      drawBox(ctx, box, S.classes[S.cls].color, S.classes[S.cls].name, { dash: true, fill: true });
+    }
+  } else {
+    drawGraded(ctx, side);
+  }
+
+  // 반대쪽 이미지의 커서 위치를 십자선으로 표시
+  if (S.hover && S.hover.side !== side && img) {
+    const x = v.ox + S.hover.x * v.scale, y = v.oy + S.hover.y * v.scale;
+    ctx.save();
+    ctx.strokeStyle = rgba(COLORS.accent, 0.9);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(Math.max(v.ox, 0), y); ctx.lineTo(Math.min(v.ox + IMG * v.scale, c._w), y);
+    ctx.moveTo(x, Math.max(v.oy, 0)); ctx.lineTo(x, Math.min(v.oy + IMG * v.scale, c._h));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawGraded(ctx, side) {
+  const r = S.result;
+  r.gt.forEach((g, j) => {
+    const missed = g.matched_user === null;
+    const hl = S.hl && S.hl.type === "gt" && S.hl.i === j;
+    const name = S.classes[g.cls].name;
+    if (side === "left") {
+      drawBox(ctx, g.box, missed ? COLORS.bad : COLORS.gt, null, { dash: true, lw: 1.5, alpha: 0.8 });
+      return;
+    }
+    drawBox(ctx, g.box, missed ? COLORS.bad : COLORS.gt, missed ? `놓침 · ${name}` : null,
+      { dash: true, lw: missed ? 2.5 : 1.5, below: true, fill: hl });
+  });
+  if (side !== "right") return;
+  r.user.forEach((u, i) => {
+    const b = S.boxes[i];
+    const mine = S.classes[b.cls].name;
+    const hl = S.hl && S.hl.type === "user" && S.hl.i === i;
+    if (u.status === "correct") drawBox(ctx, b.box, COLORS.ok, `✓ ${mine}`, { fill: hl });
+    else if (u.status === "wrong_class") {
+      drawBox(ctx, b.box, COLORS.warn, `${mine} → ${S.classes[r.gt[u.gt_index].cls].name}`, { fill: hl, lw: 2.5 });
+    } else drawBox(ctx, b.box, COLORS.bad, `오탐 · ${mine}`, { fill: hl, lw: 2.5 });
+  });
+}
+
+function drawBox(ctx, box, color, label, o = {}) {
+  const v = S.view;
+  const x = v.ox + box[0] * v.scale, y = v.oy + box[1] * v.scale;
+  const w = (box[2] - box[0]) * v.scale, h = (box[3] - box[1]) * v.scale;
+  const lw = o.lw || 2;
+  ctx.save();
+  ctx.globalAlpha = o.alpha ?? 1;
+  if (o.fill) { ctx.fillStyle = rgba(color, 0.22); ctx.fillRect(x, y, w, h); }
+  ctx.setLineDash(o.dash ? [6, 4] : []);
+  // 흰 바탕/검은 배선 어디서나 잘 보이도록 어두운 테두리를 먼저 그림
+  ctx.lineWidth = lw + 2.5;
+  ctx.strokeStyle = "rgba(9, 11, 15, .7)";
+  ctx.strokeRect(x, y, w, h);
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = color;
+  ctx.strokeRect(x, y, w, h);
+  if (o.selected) {
+    // 선택된 박스: 바깥 흰 점선 + 네 모서리 핸들
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#ffffff";
+    ctx.strokeRect(x - 5, y - 5, w + 10, h + 10);
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ffffff";
+    for (const [hx, hy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) ctx.fillRect(hx - 3.5, hy - 3.5, 7, 7);
+  }
+  if (label) {
+    ctx.setLineDash([]);
+    ctx.font = `600 11px ${getComputedStyle(document.body).fontFamily}`;
+    const tw = ctx.measureText(label).width + 12, th = 18;
+    let ly = o.below ? y + h + 3 : y - th - 3;
+    if (!o.below && ly < 0) ly = y + h + 3;
+    if (o.below && ly + th > ctx.canvas._h) ly = y - th - 3;
+    // 라벨이 캔버스 밖으로 잘리지 않게 위치 보정
+    const lx = clamp(x - 1, 2, ctx.canvas._w - tw - 2);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(lx, ly, tw, th, 5); else ctx.rect(lx, ly, tw, th);
+    ctx.fill();
+    ctx.fillStyle = textOn(color);
+    ctx.fillText(label, lx + 6, ly + 13);
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- 사이드바 / 헤더
+function renderAll() {
+  document.body.classList.toggle("graded", !!S.result);
+  renderHeader();
+  renderClassUI();
+  renderWork();
+  // 채점 후에는 결과 카드가 바로 보이도록 클래스 설명 카드를 숨김 (틀린 곳 설명에 같은 내용이 나옴)
+  $("classDetail").hidden = !!S.result;
+  if (S.result) document.querySelector(".side-scroll").scrollTop = 0;
+  $("legend").hidden = !S.result;
+  $("keysHint").hidden = !!S.result;
+  $("gradedBadge").hidden = !S.result;
+  $("submitBtn").hidden = !!S.result;
+  $("nextBtn").hidden = !S.result;
+  $("undoBtn").disabled = !!S.result || !S.boxes.length;
+  $("delSelBtn").disabled = !!S.result || S.sel === null;
+  $("clearBtn").disabled = !!S.result || !S.boxes.length;
+  document.querySelectorAll("#leftSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.leftMode));
+  render();
+}
+
+function renderHeader() {
+  document.querySelectorAll("#splitSeg button").forEach((b) => b.classList.toggle("on", b.dataset.split === S.split));
+  if (S.item) $("probPill").innerHTML = `문제 <b>${S.item.p + 1}</b> / ${S.item.total} · <span>${S.item.id}</span>`;
+  const n = S.history.length;
+  const avg = n ? (S.history.reduce((a, h) => a + h.score, 0) / n).toFixed(1) : "–";
+  $("statsBtn").innerHTML = `푼 문제 <b>${n}</b> · 평균 <b>${avg}</b>${n ? "점" : ""}`;
+}
+
+function buildClassGrid() {
+  const g = $("classGrid");
+  g.innerHTML = "";
+  for (const c of S.meta.classes) {
+    const b = document.createElement("button");
+    b.className = "cls";
+    b.dataset.id = c.id;
+    b.style.setProperty("--c", c.color);
+    b.innerHTML = `<span class="k">${c.id}</span><span><b>${c.name}</b><small>${c.ko} · ${c.summary}</small></span>`;
+    b.onclick = () => selectClass(c.id);
+    g.appendChild(b);
+  }
+}
+
+function renderClassUI() {
+  document.querySelectorAll(".cls").forEach((b) => b.classList.toggle("on", +b.dataset.id === S.cls));
+  const c = S.classes[S.cls];
+  const cur = $("curCls");
+  cur.style.setProperty("--c", c.color);
+  cur.innerHTML = `<span class="k">${c.id}</span>${c.name} · ${c.ko}`;
+  const d = $("classDetail");
+  d.style.setProperty("--c", c.color);
+  d.innerHTML = `
+    <div class="cd-head"><span class="cd-title">${c.name}</span><span class="cd-ko">${c.ko}</span></div>
+    <div class="cd-sum">${c.summary}</div>
+    <dl>
+      <div><dt>무엇인가요?</dt><dd>${c.what}</dd></div>
+      <div><dt>이미지에서는 이렇게 보여요</dt><dd>${c.look}</dd></div>
+      <div><dt>왜 문제인가요?</dt><dd>${c.why}</dd></div>
+      <div><dt>헷갈리기 쉬운 것</dt><dd class="confuse">${c.confuse}</dd></div>
+    </dl>`;
+}
+
+function renderWork() {
+  const w = $("workPanel");
+  if (!S.result) {
+    const n = S.boxes.length;
+    let html = `<h3>내 박스 <span class="hint">${n}개 · 클릭해서 선택, 더블클릭하면 확대</span></h3>`;
+    if (!n) {
+      html += `<div class="empty"><b>아직 그린 박스가 없어요</b>템플릿과 다른 곳을 찾아 테스트 이미지에서 드래그하세요.<br>한 장에 보통 3~12개의 불량이 있어요.</div>`;
+    } else {
+      html += `<ul class="box-list">` + S.boxes.map((b, i) => {
+        const c = S.classes[b.cls];
+        const bw = b.box[2] - b.box[0], bh = b.box[3] - b.box[1];
+        return `<li data-i="${i}" class="${S.sel === i ? "sel" : ""}" style="--c:${c.color}"><span class="sw"></span><span>${c.name} <span class="muted">${c.ko}</span></span>
+          <span class="meta">${bw}×${bh}px</span><button class="x-btn" data-del="${i}" title="삭제">×</button></li>`;
+      }).join("") + `</ul>`;
+    }
+    w.innerHTML = html;
+    w.querySelectorAll("li").forEach((li) => {
+      const i = +li.dataset.i;
+      li.onmouseenter = () => { S.hl = { type: "user", i }; render(); };
+      li.onmouseleave = () => { S.hl = null; render(); };
+      li.onclick = (e) => { if (!e.target.closest("[data-del]")) selectBox(S.sel === i ? null : i); };
+      li.ondblclick = (e) => { if (!e.target.closest("[data-del]")) { selectBox(i); focusBox(S.boxes[i].box); } };
+    });
+    w.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => removeBox(+b.dataset.del)));
+    return;
+  }
+
+  const r = S.result;
+  const color = scoreColor(r.score);
+  const msg = r.score >= 100 ? "완벽해요!" : r.score >= 80 ? "아주 좋아요" : r.score >= 50 ? "조금만 더!" : "다시 비교해 볼까요?";
+  const items = [];
+  r.gt.forEach((g, j) => { if (g.matched_user === null) items.push({ kind: "missed", j, box: g.box, cls: g.cls }); });
+  r.user.forEach((u, i) => {
+    const b = S.boxes[i];
+    if (u.status === "wrong_class") items.push({ kind: "wrong", i, box: b.box, mine: b.cls, cls: r.gt[u.gt_index].cls });
+    else if (u.status === "false") items.push({ kind: "false", i, box: b.box, mine: b.cls, iou: u.iou });
+  });
+
+  let html = `
+    <h3>채점 결과</h3>
+    <div class="score-row">
+      <div class="ring" style="--p:${r.score}; --rc:${color}"><span>${Math.round(r.score)}<small>점</small></span></div>
+      <div class="score-msg"><b>${msg}</b><span>정답 박스 ${r.gt.length}개 중 ${r.correct}개를 정확히 찾았어요<br>정밀도 ${Math.round(r.precision * 100)}% · 재현율 ${Math.round(r.recall * 100)}%</span></div>
+    </div>
+    <div class="chips">
+      <div class="chip" style="--c:${COLORS.ok}"><b>${r.correct}</b><span>정답</span></div>
+      <div class="chip" style="--c:${COLORS.warn}"><b>${r.wrong_class}</b><span>종류 틀림</span></div>
+      <div class="chip" style="--c:${COLORS.bad}"><b>${r.false}</b><span>오탐</span></div>
+      <div class="chip" style="--c:${COLORS.bad}"><b>${r.missed}</b><span>놓침</span></div>
+    </div>`;
+
+  if (!items.length) {
+    html += `<div class="fb-ok">틀린 곳이 없어요. 모든 불량을 위치와 종류까지 정확히 찾았어요.</div>`;
+  } else {
+    html += `<h3>틀린 곳 살펴보기 <span class="hint">클릭하면 확대</span></h3><div class="fb-list">` + items.map((it, k) => {
+      if (it.kind === "missed") {
+        const c = S.classes[it.cls];
+        return `<div class="fb" data-k="${k}" style="--c:${COLORS.bad}">
+          <div class="fb-top"><span class="tag">놓침</span><span class="fb-title">${c.name} · ${c.ko}</span></div>
+          <p>${c.look}</p></div>`;
+      }
+      if (it.kind === "wrong") {
+        const c = S.classes[it.cls], m = S.classes[it.mine];
+        return `<div class="fb" data-k="${k}" style="--c:${COLORS.warn}">
+          <div class="fb-top"><span class="tag">종류 틀림</span><span class="fb-title">${m.name} → 정답은 ${c.name}</span></div>
+          <p><em>${c.name}(${c.ko}):</em> ${c.summary}. ${c.look}</p>
+          <p><em>구분 팁:</em> ${c.confuse}</p></div>`;
+      }
+      const m = S.classes[it.mine];
+      const tip = it.iou > 0
+        ? `가장 가까운 정답 박스와 겹침이 IoU ${it.iou.toFixed(2)}로 기준(${S.meta.iou})보다 작아요. 불량을 더 꼭 맞게 감싸 보세요.`
+        : "정답에 없는 위치예요. 템플릿과 정말 다른 모양인지 다시 비교해 보세요.";
+      return `<div class="fb" data-k="${k}" style="--c:${COLORS.bad}">
+        <div class="fb-top"><span class="tag">오탐</span><span class="fb-title">${m.name}(으)로 표시한 곳</span></div>
+        <p>${tip}</p></div>`;
+    }).join("") + `</div>`;
+  }
+  w.innerHTML = html;
+  w.querySelectorAll(".fb").forEach((el) => {
+    const it = items[+el.dataset.k];
+    const hl = it.kind === "missed" ? { type: "gt", i: it.j } : { type: "user", i: it.i };
+    el.onmouseenter = () => { S.hl = hl; render(); };
+    el.onmouseleave = () => { S.hl = null; render(); };
+    el.onclick = () => focusBox(it.box);
+  });
+}
+
+function renderStats() {
+  const n = S.history.length;
+  if (!n) {
+    $("statsBody").innerHTML = `<div class="empty"><b>아직 채점한 문제가 없어요</b>문제를 풀고 채점하면 종류별 정답률이 여기에 쌓여요.</div>`;
+    return;
+  }
+  const st = S.stats;
+  const avg = S.history.reduce((a, h) => a + h.score, 0) / n;
+  const totalGt = Object.values(st.gt).reduce((a, b) => a + b, 0);
+  const totalHit = Object.values(st.hit).reduce((a, b) => a + b, 0);
+  let html = `<div class="stat-top">
+      <div class="chip" style="--c:var(--text)"><b>${n}</b><span>푼 문제</span></div>
+      <div class="chip" style="--c:${scoreColor(avg)}"><b>${avg.toFixed(1)}</b><span>평균 점수</span></div>
+      <div class="chip" style="--c:var(--accent)"><b>${totalHit}/${totalGt}</b><span>찾은 불량</span></div>
+    </div><h4>불량 종류별 정답률</h4>`;
+  for (const c of S.meta.classes) {
+    const t = st.gt[c.id] || 0, h = st.hit[c.id] || 0;
+    const pct = t ? Math.round((h / t) * 100) : 0;
+    html += `<div class="bar-row" style="--c:${c.color}"><span>${c.name} <span class="muted">${c.ko}</span></span>
+      <div class="bar"><i style="width:${pct}%"></i></div><span class="v">${t ? `${h}/${t} · ${pct}%` : "–"}</span></div>`;
+  }
+  const conf = Object.entries(st.conf).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  html += `<h4>자주 헷갈린 종류</h4>`;
+  if (!conf.length) html += `<p class="muted">아직 없어요.</p>`;
+  else html += `<div class="fb-list">` + conf.map(([k, cnt]) => {
+    const [g, m] = k.split(">").map(Number);
+    const c = S.classes[g];
+    return `<div class="fb" style="--c:${COLORS.warn};cursor:default"><div class="fb-top"><span class="tag">${cnt}번</span>
+      <span class="fb-title">${c.name}인데 ${S.classes[m].name}(으)로 고름</span></div><p><em>구분 팁:</em> ${c.confuse}</p></div>`;
+  }).join("") + `</div>`;
+  $("statsBody").innerHTML = html;
+}
+
+function openModal(id) { if (id === "statsModal") renderStats(); $(id).hidden = false; }
+function closeModals() { document.querySelectorAll(".modal").forEach((m) => (m.hidden = true)); }
+const modalOpen = () => [...document.querySelectorAll(".modal")].some((m) => !m.hidden);
+
+// ---------------------------------------------------------------- 입력 이벤트
+function toImg(c, e) {
+  const r = c.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  return { mx, my, x: (mx - S.view.ox) / S.view.scale, y: (my - S.view.oy) / S.view.scale };
+}
+
+function bindEvents() {
+  for (const c of [cvL, cvR]) {
+    c.addEventListener("pointerdown", (e) => {
+      const side = c.dataset.side, pt = toImg(c, e);
+      const pan = e.button === 1 || e.button === 2 || S.spaceDown || (side === "left" && e.button === 0);
+      if (pan) {
+        S.panning = { sx: e.clientX, sy: e.clientY, ox: S.view.ox, oy: S.view.oy };
+        c.setPointerCapture(e.pointerId);
+        c.classList.add("grabbing");
+      } else if (e.button === 0 && side === "right" && !S.result && S.item) {
+        const x = clamp(pt.x, 0, IMG), y = clamp(pt.y, 0, IMG);
+        // 드래그 없이 클릭만 하면 박스 선택으로 처리하기 위해 클릭 지점의 박스를 기억
+        S.drawing = { x0: x, y0: y, x1: x, y1: y, sx: e.clientX, sy: e.clientY, hit: hitBox(pt.x, pt.y) };
+        c.setPointerCapture(e.pointerId);
+      }
+    });
+    c.addEventListener("pointermove", (e) => {
+      const pt = toImg(c, e);
+      if (S.panning) {
+        S.view.ox = S.panning.ox + e.clientX - S.panning.sx;
+        S.view.oy = S.panning.oy + e.clientY - S.panning.sy;
+      } else if (S.drawing) {
+        S.drawing.x1 = clamp(pt.x, 0, IMG);
+        S.drawing.y1 = clamp(pt.y, 0, IMG);
+      }
+      const inside = pt.x >= 0 && pt.y >= 0 && pt.x <= IMG && pt.y <= IMG;
+      S.hover = inside ? { side: c.dataset.side, x: pt.x, y: pt.y } : null;
+      $("coord").textContent = inside ? `x ${Math.floor(pt.x)} · y ${Math.floor(pt.y)}` : "–";
+      render();
+    });
+    const finish = (e) => {
+      if (S.panning) { S.panning = null; c.classList.remove("grabbing"); }
+      if (S.drawing) {
+        const d = S.drawing;
+        S.drawing = null;
+        // 화면에서 4px 미만으로 움직였으면 클릭: 박스 선택 / 빈 곳이면 선택 해제
+        const moved = Math.hypot(e.clientX - d.sx, e.clientY - d.sy);
+        if (moved < 4) { selectBox(d.hit); return; }
+        const box = [Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.max(d.x0, d.x1), Math.max(d.y0, d.y1)].map(Math.round);
+        if (box[2] - box[0] >= 2 && box[3] - box[1] >= 2) {
+          S.boxes.push({ box, cls: S.cls });
+          S.sel = null;
+          renderAll();
+        } else render();
+      }
+    };
+    c.addEventListener("pointerup", finish);
+    c.addEventListener("pointercancel", finish);
+    c.addEventListener("pointerleave", () => { S.hover = null; $("coord").textContent = "–"; render(); });
+    c.addEventListener("contextmenu", (e) => e.preventDefault());
+    c.addEventListener("dblclick", () => { fitView(); render(); });
+    c.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const pt = toImg(c, e);
+      zoomAt(pt.mx, pt.my, S.view.scale * Math.exp(-e.deltaY * 0.0015));
+      render();
+    }, { passive: false });
+  }
+
+  document.querySelectorAll("#leftSeg button").forEach((b) => (b.onclick = () => setLeftMode(b.dataset.mode)));
+  $("undoBtn").onclick = undo;
+  $("delSelBtn").onclick = deleteSelected;
+  $("clearBtn").onclick = clearBoxes;
+  $("submitBtn").onclick = submit;
+  $("nextBtn").onclick = next;
+  $("fitBtn").onclick = () => { fitView(); render(); };
+  $("helpBtn").onclick = () => openModal("helpModal");
+  $("statsBtn").onclick = () => openModal("statsModal");
+  document.querySelectorAll(".modal").forEach((m) => {
+    m.addEventListener("click", (e) => { if (e.target === m || e.target.closest("[data-close]")) closeModals(); });
+  });
+  // 버튼 클릭 후 포커스가 남아 Enter/Space가 버튼을 다시 누르는 것 방지
+  document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) b.blur(); });
+
+  document.addEventListener("keydown", (e) => {
+    if (modalOpen()) { if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); closeModals(); } return; }
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (!S.spaceDown) { S.spaceDown = true; cvR.classList.add("pan"); }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (/^[1-6]$/.test(k)) selectClass(+k);
+    else if (k === "z") undo();
+    else if (k === "x") deleteSelected();
+    else if (k === "delete") { e.preventDefault(); clearBoxes(); }
+    else if (k === "escape") { if (S.sel !== null) selectBox(null); }
+    else if (k === "enter") { e.preventDefault(); S.result ? next() : submit(); }
+    else if (k === "n") next();
+    else if (k === "d") setLeftMode(S.leftMode === "diff" ? "temp" : "diff");
+    else if (k === "f" || k === "0") { fitView(); render(); }
+    else if (k === "?" || k === "h") openModal("helpModal");
+  });
+  document.addEventListener("keyup", (e) => {
+    if (e.code === "Space") { S.spaceDown = false; cvR.classList.remove("pan"); }
+  });
+}
+
+init();
+</script>
+</body>
+</html>
