@@ -1,0 +1,176 @@
+"""DeepPCB test 이미지를 무작위 호모그래피로 틀어서 '틀어진 입력'과 정답(H)을 만든다.
+
+규칙
+- H 방향: 원본 test 좌표 -> 틀어진 좌표 ("test_to_warped").
+  warped = cv2.warpPerspective(test, H, (W, H)) 에 넣은 H를 그대로 저장한다.
+- H는 H[2][2] = 1 로 정규화해서 행 순서(3x3 리스트)로 저장한다.
+- 시드는 쌍 ID에서 만든다 (seed = int(id)). 누가 언제 돌려도 같은 결과가 나온다.
+- 템플릿은 건드리지 않는다. 한 쌍에 H는 하나다.
+
+출력
+  <out>/images/{id}_test_warp.png   틀어진 test 이미지 (PNG, 무손실)
+  <out>/labels/{id}.json            정답 정보 (H, 변형 파라미터, 설정값)
+
+사용 예
+  python tools/make_warped.py --limit 5
+  python tools/make_warped.py --list assign_Mihyun.txt
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DATA = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
+DEFAULT_OUT = PROJECT_ROOT / "dataset" / "warped"
+SPEC_VERSION = 1
+
+INTERP = {"nearest": cv2.INTER_NEAREST, "linear": cv2.INTER_LINEAR}
+
+
+def imread_gray(path):
+    # 한글 경로에서도 읽히도록 np.fromfile + imdecode 사용
+    data = np.fromfile(str(path), dtype=np.uint8)
+    img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        raise FileNotFoundError(path)
+    return img
+
+
+def imwrite(path, img):
+    # 한글 경로에서도 저장되도록 imencode + tofile 사용
+    ok, buf = cv2.imencode(path.suffix, img)
+    if not ok:
+        raise IOError(path)
+    buf.tofile(str(path))
+
+
+def read_list(path):
+    """trainval.txt 형식의 목록 파일을 읽는다. 한 줄 = 한 쌍."""
+    lines = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            lines.append((parts[0], parts[1]))
+    return lines
+
+
+def random_homography(rng, w, h, args):
+    """회전·크기·이동(중심 기준) 후 네 모서리를 살짝 흔들어 원근을 준다."""
+    angle = rng.uniform(-args.max_angle, args.max_angle)
+    scale = 1.0 + rng.uniform(-args.max_scale, args.max_scale)
+    tx = rng.uniform(-args.max_shift, args.max_shift)
+    ty = rng.uniform(-args.max_shift, args.max_shift)
+
+    # 이미지 중심 기준 회전·크기 + 이동 (2x3 -> 3x3)
+    cx, cy = w / 2.0, h / 2.0
+    sim = np.vstack([cv2.getRotationMatrix2D((cx, cy), angle, scale), [0, 0, 1]])
+    sim[0, 2] += tx
+    sim[1, 2] += ty
+
+    # 원근: 네 모서리를 각각 최대 persp 픽셀씩 무작위로 이동
+    corners = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+    jitter = np.round(rng.uniform(-args.max_persp, args.max_persp, size=(4, 2)), 4)
+    persp = cv2.getPerspectiveTransform(corners, (corners + jitter).astype(np.float32))
+
+    H = persp @ sim
+    H = H / H[2, 2]
+    params = {
+        "angle_deg": round(float(angle), 4),
+        "scale": round(float(scale), 6),
+        "tx": round(float(tx), 4),
+        "ty": round(float(ty), 4),
+        "persp_corner_jitter": jitter.tolist(),
+        "order": "similarity(center) then perspective",
+    }
+    return H, params
+
+
+def main():
+    ap = argparse.ArgumentParser(description="DeepPCB 틀어진 입력 + 정답(H) 생성")
+    ap.add_argument("--data", type=Path, default=DEFAULT_DATA, help="PCBData 폴더")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="출력 폴더")
+    ap.add_argument("--list", type=Path, nargs="*",
+                    help="처리할 목록 파일(trainval.txt 형식). 없으면 trainval+test 전체")
+    ap.add_argument("--limit", type=int, default=0, help="앞에서 N쌍만 처리 (0 = 전부)")
+    # 아래 기본값은 팀 합의값(spec_version 1). 두 사람 모두 옵션 없이 기본값으로 실행한다.
+    ap.add_argument("--max-angle", type=float, default=5.0, help="회전 범위 ±도")
+    ap.add_argument("--max-scale", type=float, default=0.05, help="크기 범위 ±비율 (0.05 = ±5%%)")
+    ap.add_argument("--max-shift", type=float, default=20.0, help="이동 범위 ±픽셀")
+    ap.add_argument("--max-persp", type=float, default=8.0, help="모서리 흔들기 ±픽셀")
+    ap.add_argument("--interp", choices=INTERP, default="nearest", help="보간 방법")
+    ap.add_argument("--border", type=int, default=255, help="빈 영역 채우는 값 (255 = 기판 흰색)")
+    ap.add_argument("--author", default="", help="생성한 사람 이름")
+    args = ap.parse_args()
+
+    # split 판별용: 원래 목록에 어느 쪽에 있는지로 정한다
+    split_of = {}
+    for split in ("trainval", "test"):
+        for pair, _ in read_list(args.data / f"{split}.txt"):
+            split_of[pair] = split
+
+    if args.list:
+        items = [it for p in args.list for it in read_list(p)]
+    else:
+        items = read_list(args.data / "trainval.txt") + read_list(args.data / "test.txt")
+    if args.limit:
+        items = items[: args.limit]
+
+    img_dir = args.out / "images"
+    lab_dir = args.out / "labels"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    lab_dir.mkdir(parents=True, exist_ok=True)
+
+    for i, (pair, label) in enumerate(items, 1):
+        pid = Path(pair).stem
+        src_test = pair.replace(".jpg", "_test.jpg")
+        src_temp = pair.replace(".jpg", "_temp.jpg")
+        test = imread_gray(args.data / src_test)
+        h, w = test.shape
+
+        rng = np.random.default_rng(int(pid))
+        H, params = random_homography(rng, w, h, args)
+        warped = cv2.warpPerspective(
+            test, H, (w, h), flags=INTERP[args.interp],
+            borderMode=cv2.BORDER_CONSTANT, borderValue=args.border,
+        )
+
+        out_image = f"{pid}_test_warp.png"
+        imwrite(img_dir / out_image, warped)
+
+        record = {
+            "id": pid,
+            "split": split_of.get(pair, "unknown"),
+            "src_test": src_test,
+            "src_temp": src_temp,
+            "src_label": label,
+            "out_image": out_image,
+            "size": [w, h],
+            "H": np.round(H, 10).tolist(),
+            "H_direction": "test_to_warped",
+            "params": params,
+            # 생성에 쓴 변형 범위 (다른 값으로 만든 파일이 섞이면 알아채기 위함)
+            "ranges": {
+                "max_angle_deg": args.max_angle,
+                "max_scale": args.max_scale,
+                "max_shift_px": args.max_shift,
+                "max_persp_px": args.max_persp,
+            },
+            "seed": int(pid),
+            "interp": args.interp,
+            "border_value": args.border,
+            "spec_version": SPEC_VERSION,
+            "author": args.author,
+        }
+        (lab_dir / f"{pid}.json").write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"[{i}/{len(items)}] {pid} ({record['split']}) angle={params['angle_deg']:+.2f}")
+
+    print(f"완료: {len(items)}쌍 -> {args.out}")
+
+
+if __name__ == "__main__":
+    main()
