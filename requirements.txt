@@ -11,6 +11,8 @@ ultralytics>=8.3
 
 # Image processing
 opencv-python>=4.8
+# tools/akaze_register.py uses cv2.xfeatures2d (OpenCV 5.0+), keep same version as opencv-python
+opencv-contrib-python>=5.0
 pillow>=10.0
 
 # Data handling / analysis
