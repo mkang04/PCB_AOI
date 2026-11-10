@@ -7,6 +7,7 @@ akaze_register.py의 구조와 정합·평가 절차를 유지하고 특징점 �
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 import cv2
@@ -131,8 +132,13 @@ def main():
                 raise ValueError("지원하지 않는 정답 H 방향")
             moving = imread_gray(args.warped / "images" / label["out_image"])
             reference = imread_gray(args.data / label[f"src_{args.reference}"])
-            matrix, metrics, kp_m, kp_r, matches, inliers, desc_m, desc_r = register(
-                moving, reference, detector, args.ratio, args.ransac, args.model)
+            # 정합 시간: 두 영상의 특징점 추출 + 매칭 + 변환 추정 (파일 읽기·저장 제외, 실패도 포함)
+            start = time.perf_counter()
+            try:
+                result = register(moving, reference, detector, args.ratio, args.ransac, args.model)
+            finally:
+                record["time_ms"] = (time.perf_counter() - start) * 1000
+            matrix, metrics, kp_m, kp_r, matches, inliers, desc_m, desc_r = result
             record.update(metrics)
             record["grid_error_px"] = evaluate(matrix, label, reference.shape)
             # 낮은 내점 수·공간 분포는 검토 대상으로 표시한다.
@@ -173,6 +179,7 @@ def main():
         (args.out / f"{path.stem}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[{index + 1}/{len(paths)}] {path.stem}: {record['status']}")
     errors = [r["grid_error_px"] for r in records if r.get("grid_error_px") is not None]
+    times = [r["time_ms"] for r in records if "time_ms" in r]
     summary = {"reference": args.reference, "total": len(records),
                "ok": sum(r["status"] == "ok" for r in records),
                "review": sum(r["status"] == "review" for r in records),
@@ -180,6 +187,8 @@ def main():
                "grid_error_median_px": float(np.median(errors)) if errors else None,
                "grid_error_max_px": max(errors) if errors else None,
                "grid_error_under_3px": sum(e < 3 for e in errors),
+               "time_mean_ms": float(np.mean(times)) if times else None,
+               "time_p95_ms": float(np.percentile(times, 95)) if times else None,
                "evaluation_note": "temp 기준 오차는 원본 test와 temp의 기존 정합 오차도 포함합니다.",
                "options": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}}
     (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
