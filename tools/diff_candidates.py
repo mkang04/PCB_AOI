@@ -6,6 +6,7 @@ label_quiz.py의 차영상 방식(cv2.absdiff(템플릿, 테스트))과 데이�
   1. absdiff   : |템플릿 - 검사 영상|
   2. Threshold : 차이가 --diff-threshold보다 큰 픽셀만 남김 (정합으로 생긴 빈 테두리는 제외)
   3. Morphology: 열림 연산으로 정합 오차 때문에 배선 테두리에 생긴 얇은 잔선 제거
+     경계 무시 : 템플릿 배선 경계 --edge-ignore px(기본 1) 안의 차이를 지우고 열림 연산을 한 번 더 함
   4. BBox 추출 : 연결 요소(붙어 있는 픽셀 덩어리) 하나 = 결함 후보 하나.
                  면적이 --min-area보다 작으면 버리고, 박스를 --box-pad만큼 넓힌다.
   5. 평가      : 후보 박스와 정답 박스를 IoU가 큰 순서로 1:1 짝짓기 (IoU >= --iou 이면 짝).
@@ -18,7 +19,8 @@ label_quiz.py의 차영상 방식(cv2.absdiff(템플릿, 테스트))과 데이�
 
 출력 (<out>/<ID>/)
   diff.png        차영상 (유효 영역만)
-  mask.png        Morphology까지 마친 이진 마스크 (흰색 = 결함 픽셀)
+  mask.png        Morphology와 경계 무시까지 마친 이진 마스크 (흰색 = 결함 픽셀)
+  edge_mask.png   무시한 배선 경계 영역 (흰색). --source aligned면 정합 복사본 폴더에도 저장
   overlay.png     검사 영상 위에 후보 박스와 정답 박스를 그린 그림
                   (빨강 = 구리 남음 후보, 파랑 = 구리 빠짐 후보, 초록 = 짝지어진 정답, 노랑 = 놓친 정답)
   candidates.json 후보 목록, 정답 목록, 짝짓기 결과, TP/FP/FN
@@ -59,6 +61,24 @@ def make_mask(template, image, valid, diff_threshold, open_size):
     if open_size > 1:
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((open_size, open_size), np.uint8))
     return diff, mask
+
+
+def edge_band(template, width):
+    """템플릿 배선(검은 구리) 경계를 따라 안팎으로 width 픽셀 폭의 띠를 만든다 (0/255)."""
+    copper = (template < 128).astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * width + 1, 2 * width + 1))
+    return cv2.morphologyEx(copper, cv2.MORPH_GRADIENT, kernel) * 255
+
+
+def ignore_edges(mask, template, width, open_size):
+    """정합 오차로 배선 경계에 생기는 얇은 차이를 지운다. (지운 뒤 마스크, 경계 띠)를 돌려준다."""
+    band = edge_band(template, width)
+    mask = mask.copy()
+    mask[band > 0] = 0
+    # 경계를 지우고 남은 가는 조각을 한 번 더 정리한다.
+    if open_size > 1:
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((open_size, open_size), np.uint8))
+    return mask, band
 
 
 def extract_boxes(mask, template, image, diff, min_area, box_pad):
@@ -150,12 +170,15 @@ def main():
     parser.add_argument("--open", type=int, default=3, help="열림 연산 커널 크기 (1이면 생략)")
     parser.add_argument("--border-erode", type=int, default=3,
                         help="정합 경계에서 생기는 잡음을 피하려고 유효 영역을 안쪽으로 줄이는 픽셀 수")
+    # trainval에서 1px은 오탐을 3분의 1로 줄이고 Recall은 2.5%p만 낮췄다. 2px부터는 open·mousebite를 많이 놓친다.
+    parser.add_argument("--edge-ignore", type=int, default=1,
+                        help="템플릿 배선 경계에서 무시할 폭 (px, 0이면 무시하지 않음)")
     parser.add_argument("--min-area", type=int, default=20, help="이보다 작은 후보는 버림 (픽셀 수)")
     parser.add_argument("--box-pad", type=int, default=8, help="후보 박스를 사방으로 넓히는 픽셀 수")
     parser.add_argument("--iou", type=float, default=0.3, help="후보와 정답을 짝짓는 최소 IoU")
     args = parser.parse_args()
     if (args.limit < 0 or not 0 <= args.diff_threshold < 255 or args.open < 1 or args.min_area < 1
-            or args.border_erode < 0 or args.box_pad < 0 or not 0 < args.iou <= 1):
+            or args.border_erode < 0 or args.edge_ignore < 0 or args.box_pad < 0 or not 0 < args.iou <= 1):
         parser.error("옵션 범위를 확인하세요")
     if args.out is None:
         prefix = "diff_candidates" if args.source == "aligned" else "diff_candidates_original"
@@ -181,7 +204,8 @@ def main():
                 reg_json = args.aligned / f"{pid}.json"
                 reg = json.loads(reg_json.read_text(encoding="utf-8")) if reg_json.exists() else {}
                 record["registration_status"] = reg.get("status", "missing")
-                if record["registration_status"] == "failed" or not (args.aligned / pid / "aligned.png").exists():
+                # 정합 실패로 aligned.png가 없는 쌍만 건너뛴다. (align_pcbdata.py는 실패해도 원본 test를 저장함)
+                if not (args.aligned / pid / "aligned.png").exists():
                     raise ValueError("정합 결과가 없습니다 (정합 실패)")
                 image = imread_gray(args.aligned / pid / "aligned.png")
                 valid = imread_gray(args.aligned / pid / "valid_mask.png")
@@ -195,6 +219,9 @@ def main():
                 valid = cv2.erode(valid, np.ones((size, size), np.uint8))
 
             diff, mask = make_mask(template, image, valid, args.diff_threshold, args.open)
+            band = None
+            if args.edge_ignore:
+                mask, band = ignore_edges(mask, template, args.edge_ignore, args.open)
             candidates = extract_boxes(mask, template, image, diff, args.min_area, args.box_pad)
             gt_out, counts = match(candidates, gt, args.iou)
             record.update(status="ok", candidate_count=len(candidates), **counts, **scores(**counts),
@@ -205,6 +232,11 @@ def main():
             imwrite(sample / "diff.png", diff)
             imwrite(sample / "mask.png", mask)
             imwrite(sample / "overlay.png", draw_overlay(image, candidates, gt_out))
+            if band is not None:
+                # 무시한 경계 영역 (흰색). 정합 복사본 폴더에도 함께 둔다.
+                imwrite(sample / "edge_mask.png", band)
+                if args.source == "aligned":
+                    imwrite(args.aligned / pid / "edge_mask.png", band)
             (sample / "candidates.json").write_text(json.dumps(record, ensure_ascii=False, indent=2),
                                                     encoding="utf-8")
         except (ValueError, OSError, cv2.error) as exc:
