@@ -5,6 +5,7 @@ W/S=이전·다음 이미지, A/D=이전·다음 모드. 휠=확대/축소, 드�
 """
 
 import argparse
+import importlib
 from html import escape
 import json
 import sys
@@ -16,8 +17,10 @@ from PySide6.QtCore import Qt, QEvent, QTimer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QLabel, QSplitter, QListWidget, QListWidgetItem, QComboBox, QTextBrowser, QMessageBox)
 
-from akaze_review_ui import ImageView, configure_font, portable_path
-from akaze_defect_candidates import ROOT, read_gray
+review_ui = importlib.import_module("3-3_akaze_review_ui")
+ImageView, configure_font, portable_path = review_ui.ImageView, review_ui.configure_font, review_ui.portable_path
+inspection = importlib.import_module("3-1_akaze_inspection")
+ROOT, read_gray = inspection.ROOT, inspection.read_gray
 
 
 def box_iou(a, b):
@@ -205,11 +208,14 @@ class DefectReviewWindow(QMainWindow):
             diagnosis_path = portable_path(record["diagnosis_path"])
             diagnosis = json.loads(diagnosis_path.read_text(encoding="utf-8-sig"))
             template = read_gray(portable_path(diagnosis["reference_path"]))
-            aligned = read_gray(diagnosis_path.parent / "aligned.png")
+            image_path = record.get("inspection_image_path")
+            aligned = read_gray(portable_path(image_path) if image_path else diagnosis_path.parent / "aligned.png")
             coverage = diagnosis.get("inlier_coverage")
             details += section("정합 상태", escape(str(diagnosis.get("alignment_status", diagnosis.get("status"))))
                                + f"<br>내점: {diagnosis.get('inliers')}<br>분포 면적: {percent(coverage)}"
-                               + f"<br>강제 OK: {diagnosis.get('white_forced_ok', False)}")
+                               + f"<br>강제 OK: {diagnosis.get('white_forced_ok', False)}"
+                               + ("<br>검출 입력: 원본 test (흰색 강제 OK)"
+                                  if record.get("inspection_source") == "original_test_white" else "<br>검출 입력: 정합 영상"))
             self.info.setHtml(details)
             mode = self.mode.currentIndex()
             if mode == 1:
@@ -237,7 +243,7 @@ class DefectReviewWindow(QMainWindow):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=ROOT / "outputs/akaze_defect_candidates")
+    parser.add_argument("--root", type=Path, default=ROOT / "outputs/akaze_inspection/defects")
     args = parser.parse_args()
     app = QApplication(sys.argv[:1])
     configure_font(app)

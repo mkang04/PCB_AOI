@@ -20,9 +20,8 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from akaze_register import evaluate, extract
-from akaze_similarity_compare import run_variant, summarize
-from make_warped import DEFAULT_DATA, PROJECT_ROOT, imread_gray
+from akaze_inspection import (evaluate, extract_features as extract, run_variant, summarize,
+                              DEFAULT_DATA, PROJECT_ROOT, imread_gray)
 
 
 SETTINGS = [
