@@ -10,7 +10,7 @@
 | `tools/3-3_akaze_registration.py` | 저장된 조합으로 전체 정합 후 칸별 ECC 미세 보정 |
 | `tools/3-3_akaze_review_ui.py` | 정합 실패·review 영상을 확인하고 수동 판정 저장 |
 | `tools/3-4_akaze_defect_candidates.py` | 결함 후보·BBox·Contour 추출과 평가 |
-| `tools/akaze_roi_classifier.py` | trainval 후보 ROI로 Random Forest 분류기 학습, 후보별 결함 종류 예측 |
+| `tools/3-4_akaze_roi_classifier.py` | trainval 후보 ROI로 Random Forest 분류기 학습, 후보별 결함 종류 예측 |
 | `tools/3-4_akaze_defect_review_ui.py` | 정답·후보 BBox, 정합 overlay, 차영상·마스크 확인 |
 
 조합 선택에는 trainval을 사용한다. 최종 성능은 `--split test`로 시험셋을 지정해 평가한다. 정합과 결함 추출을 분리했으므로, 추출 설정을 조정할 때 저장된 정합 결과를 재사용할 수 있다.
@@ -173,7 +173,7 @@
 
 ### 9.1 후보 BBox별 결함 종류 예측
 
-한 이미지에 여러 결함이 있으므로 이미지 전체에 하나의 종류를 부여하지 않고, 추출한 후보 BBox마다 종류를 예측한다. `tools/akaze_roi_classifier.py`의 OpenCV Random Forest(`RTrees`)를 사용한다.
+한 이미지에 여러 결함이 있으므로 이미지 전체에 하나의 종류를 부여하지 않고, 추출한 후보 BBox마다 종류를 예측한다. `tools/3-4_akaze_roi_classifier.py`의 OpenCV Random Forest(`RTrees`)를 사용한다.
 
 - 입력 특징: 후보 영역의 템플릿·검사 영상·부호 있는 차이를 각각 32×32로 변환하고, 상대 BBox 크기와 밝기 변화 비율을 추가한다.
 - 결함 종류: `open`(단선), `short`(합선), `mousebite`(마우스바이트), `spur`(돌기), `copper`(잔동), `pin-hole`(핀홀).
@@ -254,7 +254,7 @@ python tools/3-4_akaze_defect_candidates.py --split trainval --no-classifier
 6. trainval 후보로 분류기를 학습한다. 기본 모델 `outputs/akaze_inspection/classifier/model.yml`이 이미 있으면 다음 단계로 진행한다. 재학습 시에는 `--out`으로 새 모델 경로를 지정하고 이후 추출에 `--classifier`로 그 경로를 지정한다.
 
 ```powershell
-python tools/akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
+python tools/3-4_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
 ```
 
 7. 전체 이미지의 후보 추출·종류 예측·평가를 실행한다. background 후보는 최종 BBox에서 제외하며 `defects`에 저장한다.
