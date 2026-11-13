@@ -15,6 +15,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from akaze_roi_classifier import CLASS_NAMES, read_labels
 from PySide6.QtCore import Qt, QEvent, QTimer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QLabel, QSplitter, QListWidget, QListWidgetItem, QComboBox, QTextBrowser, QMessageBox)
@@ -23,6 +24,9 @@ review_ui = importlib.import_module("3-3_akaze_review_ui")
 ImageView, configure_font, portable_path = review_ui.ImageView, review_ui.configure_font, review_ui.portable_path
 candidates = importlib.import_module("3-4_akaze_defect_candidates")
 ROOT, read_gray = candidates.ROOT, candidates.read_gray
+
+CLASS_NAMES_KO = {"background": "배경", "open": "단선", "short": "합선",
+                  "mousebite": "마우스바이트", "spur": "돌기", "copper": "잔동", "pin-hole": "핀홀"}
 
 
 def box_iou(a, b):
@@ -46,6 +50,9 @@ def comparison_images(template, image, candidates, truth, matches):
         x1, y1, x2, y2 = candidate["bbox"]
         color = (0, 175, 0) if i in hit_candidates else (0, 220, 255)
         cv2.rectangle(right, (x1, y1), (x2-1, y2-1), color, 3)
+        if candidate.get("class_name"):
+            cv2.putText(right, candidate["class_name"], (x1, min(right.shape[0]-2, y2+16)),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, color, 2, cv2.LINE_AA)
     canvas = np.full((max(left.shape[0], right.shape[0]), left.shape[1]+right.shape[1]+12, 3), 245, np.uint8)
     canvas[:left.shape[0], :left.shape[1]] = left
     canvas[:right.shape[0], left.shape[1]+12:] = right
@@ -186,6 +193,29 @@ class DefectReviewWindow(QMainWindow):
                     f'<p style="color:#514537; line-height:145%;">{body}</p>')
 
         details = section("이미지", f"<b>{escape(pid)}</b>")
+        try:
+            candidates_path = self.root / pid / "candidates.json"
+            candidates = json.loads(candidates_path.read_text(encoding="utf-8-sig"))["candidates"] if candidates_path.exists() else []
+            truth_labels = read_labels(portable_path(e["gt_path"])) if e else []
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.info.setHtml(details)
+            self.caption.setText(f"후보·정답을 읽을 수 없습니다: {exc}")
+            return
+        classified = [c for c in candidates if c.get("class_name")]
+        matched_classes = {m["candidate_index"]: truth_labels[m["gt_index"]][4]
+                           for m in e["matches"]} if e else {}
+        prediction_lines = []
+        for candidate in classified:
+            name = candidate["class_name"]
+            line = (f"C{candidate['index']} · {escape(name)} "
+                    f"({escape(CLASS_NAMES_KO.get(name, '미분류'))}) · {candidate['bbox']}")
+            actual = matched_classes.get(candidate["index"])
+            if actual is not None and name != CLASS_NAMES[actual]:
+                actual_name = CLASS_NAMES[actual]
+                line = (f'<span style="color:#b32e2e; font-weight:bold;">{line}'
+                        f' · 정답 {escape(actual_name)} ({escape(CLASS_NAMES_KO[actual_name])})</span>')
+            prediction_lines.append(line)
+        predictions = section("후보별 예측 종류", "<br>".join(prediction_lines)) if classified else ""
         if e:
             details += section("검출 개수", f"정답 {e['gt_count']} / 후보 {e['candidate_count']}<br>"
                                f"<b style='color:#207536;'>TP {e['tp']}</b> &nbsp; "
@@ -193,6 +223,11 @@ class DefectReviewWindow(QMainWindow):
                                f"<b style='color:#b32e2e;'>FN {e['fn']}</b>")
             details += section("평가 지표", f"정밀도 <b>{percent(e['precision'])}</b><br>"
                                f"재현율 <b>{percent(e['recall'])}</b><br>F1 <b>{percent(e['f1'])}</b>")
+            if "classification" in e:
+                classified = e["classification"]
+                details += section("종류 포함 평가", f"정밀도 <b>{percent(classified['precision'])}</b><br>"
+                                   f"재현율 <b>{percent(classified['recall'])}</b><br>F1 <b>{percent(classified['f1'])}</b>")
+            details += predictions
             observations = []
             if e["fp"]:
                 observations.append(f"오탐 {e['fp']}개: 정합 잔차·잡음·중복·박스 크기 확인")
@@ -203,6 +238,7 @@ class DefectReviewWindow(QMainWindow):
                 f"C{m['candidate_index']} &#8596; G{m['gt_index']} &nbsp; <b>{m['iou']:.3f}</b>"
                 for m in e["matches"]) or "매칭 없음")
         else:
+            details += predictions
             details += section("평가 제외", escape(self.excluded.get(pid, {}).get("reason", "평가 기록 없음")))
         self.info.setHtml(details)
         try:
@@ -230,13 +266,7 @@ class DefectReviewWindow(QMainWindow):
                 self.view.display(read_gray(self.root / pid / filename))
                 self.caption.setText(f"{pid} | {filename}")
             else:
-                candidates_path = self.root / pid / "candidates.json"
-                candidates = json.loads(candidates_path.read_text(encoding="utf-8-sig"))["candidates"] if candidates_path.exists() else []
-                truth = []
-                if e:
-                    for line in portable_path(e["gt_path"]).read_text(encoding="utf-8-sig").splitlines():
-                        if line.strip():
-                            truth.append(list(map(int, line.split()))[:4])
+                truth = [label[:4] for label in truth_labels]
                 self.view.display(comparison_images(template, aligned, candidates, truth, e["matches"] if e else []))
                 self.caption.setText(f"{pid} · 왼쪽 템플릿 / 오른쪽 정합 검사 · BBox는 템플릿 좌표")
         except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
