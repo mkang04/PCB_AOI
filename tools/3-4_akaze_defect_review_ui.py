@@ -15,12 +15,14 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from akaze_roi_classifier import CLASS_NAMES, read_labels
 from PySide6.QtCore import Qt, QEvent, QTimer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QLabel, QSplitter, QListWidget, QListWidgetItem, QComboBox, QTextBrowser, QMessageBox)
 
 review_ui = importlib.import_module("3-3_akaze_review_ui")
+# 분류기 파일 이름 앞에 번호(3-4_)가 붙어 있어 파일 이름으로 불러온다.
+_classifier = importlib.import_module("3-4_akaze_roi_classifier")
+CLASS_NAMES, read_labels = _classifier.CLASS_NAMES, _classifier.read_labels
 ImageView, configure_font, portable_path = review_ui.ImageView, review_ui.configure_font, review_ui.portable_path
 candidates = importlib.import_module("3-4_akaze_defect_candidates")
 ROOT, read_gray = candidates.ROOT, candidates.read_gray

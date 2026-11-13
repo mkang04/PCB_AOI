@@ -52,13 +52,18 @@ description: PCB AOI 검사 GUI(PySide6 또는 Streamlit)를 만들거나 수정
 - 흰색(`#FFFFFF`) 굵은 글씨, 12pt 이상으로 쓴다.
 - 분홍 쪽은 흰 글자와의 대비가 낮다. 작은 글씨나 긴 문장은 그라데이션 위에 두지 않는다.
 
-이미지 위 표시(BBox, 윤곽선, 종류 글자):
+이미지 위 표시(GUI가 직접 그린다, 1.6 참고):
 
-- GUI는 BBox를 직접 그리지 않는다. 3-4 스크립트가 그린 `overlay.png`를 그대로 보여준다.
-- `overlay.png`의 표시 색은 3-4 코드(`draw_candidates`)가 정한다. 참고용 현재 값(BGR 기준):
-  BBox 빨강 `(0, 0, 255)` 1px, 윤곽선 주황 `(0, 200, 255)` 1px, 종류 글자 빨강 `(0, 0, 220)`.
-- 표시 색을 바꾸려면 GUI가 아니라 3-4 코드를 고친다(팀원과 협의).
-- GUI의 패널, 목록 등에서 결함 후보를 가리킬 때도 분홍과 보라 계열은 쓰지 않는다. 결함 빨강과 헷갈리기 때문이다.
+| 이름 | 값 | 용도 |
+|---|---|---|
+| `bbox_defect` | `#FF2D2D` | 결함 후보 BBox, 선 두께 2px |
+| `bbox_selected` | `#FF2D2D` 3px + 안쪽 채움 `#FF2D2D` 투명도 15% | 목록에서 선택한 후보 |
+| `bbox_label_bg` | `#FF2D2D` | BBox 위 종류 이름표의 바탕(글자는 흰색, 10pt) |
+| `bbox_gt` | `#1FBF5B` 2px 점선 | 정답(GT) BBox, [정답 표시]를 켰을 때만 |
+
+- 선 두께는 화면 픽셀 기준이다. 이미지를 확대·축소해도 두께가 변하지 않는다.
+- 분홍과 보라 계열은 이미지 위 표시와 결함 후보를 가리키는 곳에 쓰지 않는다. 결함 빨강과 헷갈리기 때문이다.
+- OpenCV로 그릴 때는 BGR 순서다. `#FF2D2D` → `(45, 45, 255)`, `#1FBF5B` → `(91, 191, 31)`
 
 상태 색(정합 결과, 검사 상태 배지):
 
@@ -122,9 +127,16 @@ description: PCB AOI 검사 GUI(PySide6 또는 Streamlit)를 만들거나 수정
 | 왼쪽 위 | 기준 (temp) | 기준 이미지 | temp 이미지 |
 | 오른쪽 위 | 정합 (aligned) | 정합된 검사 이미지 | 정합 `aligned.png` |
 | 왼쪽 아래 | 차영상 (diff) | 차영상 | 추출 `diff.png` |
-| 오른쪽 아래 | 결과 (BBox) | 결함 후보 BBox와 종류가 그려진 이미지 | 추출 `overlay.png` |
+| 오른쪽 아래 | 결과 (BBox) | 검사 이미지 위에 GUI가 BBox와 종류를 직접 그린 것 | 추출 `candidates.json` |
 
-- 결과 칸은 `overlay.png`를 그대로 보여준다. GUI에서 BBox를 다시 그리지 않는다.
+결과 칸 그리기 규칙:
+- 3-4가 저장한 `overlay.png`는 쓰지 않는다. 색·두께를 이 문서 규칙대로 맞추기 위해서다.
+- 바탕 이미지: `candidates.json`의 `inspection_image_path`.
+  보통 정합 `aligned.png`이고, 흰 바탕 강제 OK이면서 정합이 불량한 경우는 원본 test 이미지다.
+- 후보 위치: `candidates`의 각 `bbox` = `[x1, y1, x2, y2]`(이미지 픽셀 좌표, x2·y2는 끝 픽셀의 바로 다음).
+- 종류 이름표: BBox 왼쪽 위 바깥에 `영문` 종류 이름(예: `open`)을 붙인다. 위쪽 공간이 없으면 BBox 안쪽 위에 붙인다.
+- 윤곽선(`contours`)은 기본으로 그리지 않는다.
+- 목록에서 후보를 선택하면 해당 BBox를 `bbox_selected`로 강조한다.
 - 분류기를 쓴 결과는 `background`로 예측된 후보가 이미 빠져 있다.
   `diff.png`는 분류 전 차영상이라 빠진 후보의 픽셀이 남아 있을 수 있다(정상).
 - 이미지는 원본 비율을 유지한다. 늘리거나 찌그러뜨리지 않는다.
@@ -231,7 +243,9 @@ gui/
 
 - numpy 이미지 → `QImage` → `QPixmap` 변환은 메인 스레드에서만 한다.
 - 표시할 때는 `Qt.KeepAspectRatio`와 `Qt.SmoothTransformation`을 쓴다.
-- 결과 칸은 `overlay.png`를 그대로 표시한다. `QPainter` 등으로 BBox를 덧그리지 않는다.
+- 결과 칸의 BBox는 이미지에 픽셀로 새기지 않고, 표시할 때 `QPainter`로 덧그린다.
+  이미지 좌표를 화면 좌표로 변환해서 그리고, 펜은 cosmetic(`QPen.setCosmetic(True)`)으로 두어 확대해도 두께가 일정하게 한다.
+- BBox 그리기 코드는 `widgets/image_view.py`의 결과 칸 전용 기능으로 둔다.
 
 ### 2.5 QThread
 
@@ -247,6 +261,7 @@ gui/
 - `st.set_page_config(layout="wide")`를 쓴다.
 - 브라우저 창 비율은 강제로 맞출 수 없다. 대신 4분할 이미지 영역의 비율을 16:9에 가깝게 맞춘다.
 - 4분할은 `st.columns(2)`를 두 번 써서 1.6 순서대로 배치한다.
+- 결과 칸은 `overlay.png` 대신 1.6 규칙대로 OpenCV로 BBox를 그린 이미지를 표시한다(색은 1.2의 BGR 값).
 - 색과 그라데이션은 `st.markdown(..., unsafe_allow_html=True)`로 넣는 CSS에 1.2 값을 그대로 쓴다.
   그라데이션은 `linear-gradient(90deg, #E88CA1, #805B87)`이다.
 - 검사 중 표시는 `st.status()` 또는 `st.spinner()`로 하고, 문구는 1.7 표를 따른다.

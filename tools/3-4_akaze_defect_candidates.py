@@ -6,7 +6,7 @@
 python tools/3-4_akaze_defect_candidates.py --split trainval --no-classifier
 
 2. 후보 BBox별 분류기 학습 (최초 한 번, 학습 데이터·추출 설정을 바꾸면 재학습)
-python tools/akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
+python tools/3-4_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
 
 3. 학습한 기본 모델로 test 후보 추출·종류 예측·평가 (background BBox 제외)
 python tools/3-4_akaze_defect_candidates.py --split test
@@ -30,13 +30,19 @@ python tools/3-4_akaze_defect_candidates.py --split test --no-classifier
 
 import argparse
 import csv
+import importlib
 import json
+import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from akaze_roi_classifier import CLASS_NAMES, classify_candidates, load_classifier, read_labels
+# 분류기 파일 이름 앞에 번호(3-4_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_classifier = importlib.import_module("3-4_akaze_roi_classifier")
+CLASS_NAMES, classify_candidates = _classifier.CLASS_NAMES, _classifier.classify_candidates
+load_classifier, read_labels = _classifier.load_classifier, _classifier.read_labels
 
 ROOT = Path(__file__).resolve().parents[1]
 
