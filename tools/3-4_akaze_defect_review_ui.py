@@ -1,4 +1,6 @@
-"""결함 후보 검토 GUI. 실행: python tools/akaze_defect_review_ui.py
+"""결함 후보 검토 GUI.
+
+실행: python tools/3-4_akaze_defect_review_ui.py
 
 W/S=이전·다음 이미지, A/D=이전·다음 모드. 휠=확대/축소, 드래그=이동.
 기존 정합 리뷰의 ImageView와 글꼴·경로 처리를 재사용한다.
@@ -19,8 +21,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 
 review_ui = importlib.import_module("3-3_akaze_review_ui")
 ImageView, configure_font, portable_path = review_ui.ImageView, review_ui.configure_font, review_ui.portable_path
-inspection = importlib.import_module("3-1_akaze_inspection")
-ROOT, read_gray = inspection.ROOT, inspection.read_gray
+candidates = importlib.import_module("3-4_akaze_defect_candidates")
+ROOT, read_gray = candidates.ROOT, candidates.read_gray
 
 
 def box_iou(a, b):

@@ -1,5 +1,7 @@
-"""정합 실패·리뷰 검토 GUI. 실행: python tools/akaze_review_ui.py
+"""정합 실패·리뷰 검토 GUI
 
+실행: python tools/3-3_akaze_review_ui.py
+python tools/3-3_akaze_review_ui.py --results outputs/akaze_inspection/registration_test
 휠=확대/축소, 드래그=이동. 판단과 메모는 선택 변경 시 자동 저장한다.
 원본 진단은 수정하지 않고 결과 폴더의 manual_reviews.csv에 저장한다.
 """
@@ -20,8 +22,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, 
     QLabel, QPushButton, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
     QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox)
 
-inspection = importlib.import_module("3-1_akaze_inspection")
-PROJECT_ROOT, imread_gray = inspection.PROJECT_ROOT, inspection.imread_gray
+registration = importlib.import_module("3-3_akaze_registration")
+PROJECT_ROOT, imread_gray = registration.PROJECT_ROOT, registration.imread_gray
 
 
 REASONS = {
