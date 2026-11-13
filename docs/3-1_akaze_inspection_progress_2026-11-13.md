@@ -10,6 +10,7 @@
 | `tools/3-3_akaze_registration.py` | 저장된 조합으로 전체 정합 후 칸별 ECC 미세 보정 |
 | `tools/3-3_akaze_review_ui.py` | 정합 실패·review 영상을 확인하고 수동 판정 저장 |
 | `tools/3-4_akaze_defect_candidates.py` | 결함 후보·BBox·Contour 추출과 평가 |
+| `tools/akaze_roi_classifier.py` | trainval 후보 ROI로 Random Forest 분류기 학습, 후보별 결함 종류 예측 |
 | `tools/3-4_akaze_defect_review_ui.py` | 정답·후보 BBox, 정합 overlay, 차영상·마스크 확인 |
 
 조합 선택에는 trainval을 사용한다. 최종 성능은 `--split test`로 시험셋을 지정해 평가한다. 정합과 결함 추출을 분리했으므로, 추출 설정을 조정할 때 저장된 정합 결과를 재사용할 수 있다.
@@ -36,7 +37,7 @@
 
 ## 3. 현재 결함 추출 설정
 
-최신 test 실행의 `summary.json`에 기록된 설정이다.
+분류기 추가 전 test 실행의 `summary.json`에 기록된 설정이다. 이후 코드 변경은 9장에 정리했다.
 
 | 항목 | 값 |
 |---|---|
@@ -58,7 +59,7 @@
 
 정합 GUI의 수동 판정은 해당 정합 폴더의 `manual_reviews.csv`에 저장된다. 추출 단계는 이 파일의 `정합 양호` 판정을 승인으로 반영한다. 유효한 입력이 있는 자동 `ok`, 수동 승인, 흰색 강제 `ok` 영상을 처리하며 보류·입력 오류 영상은 평가 제외 목록에 기록한다.
 
-## 4. 최신 test 결과
+## 4. 분류기 추가 전 test 결과
 
 결과 파일은 `outputs/akaze_inspection/defects_test/evaluation.json`과 `summary.json`이다.
 
@@ -167,3 +168,71 @@
 | 추출 `summary.json` | 처리·보류 목록, 사용한 입력 경로와 실행 설정 |
 
 이번 정리에서는 저장된 결과와 코드를 읽었다. 개선 실험과 재평가는 수행하지 않았다. 얇은 배선 단선의 구체적인 탈락 원인은 개별 사례의 면적·후보 처리 기록으로 확인해야 한다.
+
+## 9. 후보별 분류와 결과 저장 추가 변경
+
+### 9.1 후보 BBox별 결함 종류 예측
+
+한 이미지에 여러 결함이 있으므로 이미지 전체에 하나의 종류를 부여하지 않고, 추출한 후보 BBox마다 종류를 예측한다. `tools/akaze_roi_classifier.py`의 OpenCV Random Forest(`RTrees`)를 사용한다.
+
+- 입력 특징: 후보 영역의 템플릿·검사 영상·부호 있는 차이를 각각 32×32로 변환하고, 상대 BBox 크기와 밝기 변화 비율을 추가한다.
+- 결함 종류: `open`(단선), `short`(합선), `mousebite`(마우스바이트), `spur`(돌기), `copper`(잔동), `pin-hole`(핀홀).
+- 추가 학습 종류: `background`(배경, class_id 0). 후보와 모든 정답 BBox가 전혀 겹치지 않으면 배경 학습 표본으로 사용한다.
+- 학습은 `trainval.txt`에 속하는 후보만 사용한다. 정답과 IoU 0.3 이상으로 매칭되는 종류가 하나이면 해당 종류를 사용하고, 약한 겹침이나 여러 종류가 섞인 모호한 후보는 학습에서 제외한다.
+- 정답 라벨은 학습·평가에 사용하며, 검사 시 종류 예측에는 사용하지 않는다.
+
+`--classifier`를 생략해도 프로젝트 루트의 `outputs/akaze_inspection/classifier/model.yml`을 기본으로 불러온다. 모델이 없으면 오류로 종료하며 자동 학습하거나 분류를 생략하지 않는다. 다른 모델은 `--classifier 모델경로`로 지정한다. 최초 학습용 후보를 만들거나 분류 없이 비교하려면 `--no-classifier`를 지정한다.
+
+### 9.2 background 후보의 최종 BBox 제외
+
+종류 예측 후 `class_id == 0`인 후보는 최종 후보 목록에서 제거하고 나머지 후보 번호를 다시 매긴다. 이 목록으로 `overlay.png`, `candidates.json`, `candidates.csv`, 후보 수와 평가를 저장한다. GUI에서도 저장된 최종 목록을 사용하므로 background BBox가 표시되지 않는다. 기존 결과에 적용하려면 추출을 다시 실행해야 한다.
+
+`diff.png`와 `mask.png`는 분류 전 차영상·마스크이므로 background로 제거된 영역의 픽셀이 남을 수 있다. 분류기가 실제 결함을 background로 오판하면 그 BBox도 제거되어 FN이 늘고 Recall이 낮아질 수 있다. `--no-classifier` 실행에는 이 제거가 적용되지 않는다.
+
+### 9.3 평가와 GUI 표시
+
+기존 위치 기준 Precision·Recall·F1을 유지하고, 분류기를 사용한 결과에는 위치와 예측 종류가 모두 맞아야 TP가 되는 종류별 평가를 추가한다. `evaluation.json`의 `classification`에 합산 지표·종류별 지표·혼동 행렬을, `evaluation.csv`에는 `class_tp`, `class_fp`, `class_fn`, `class_precision`, `class_recall`, `class_f1`을 저장한다. 혼동 행렬은 위치가 매칭된 쌍만 집계하므로 전체 누락·오탐은 TP·FP·FN도 함께 확인한다.
+
+GUI 오른쪽의 **후보별 예측 종류**를 **확인할 항목** 위에 배치하고 영문 종류와 한글 이름을 함께 표시한다. 위치 기준으로 정답과 매칭된 후보의 예측 종류가 다르면 해당 항목을 빨간 글씨로 표시하고 정답 종류를 덧붙인다. 정답과 매칭되지 않은 후보는 종류 정오를 단정해 빨갛게 표시하지 않는다. W/S 이미지 이동과 A/D 비교 모드 이동은 유지한다.
+
+4장의 지표와 종류별 Recall은 분류기 추가 전 위치 검출 결과다. background 제거 후 성능이나 종류 분류 성능을 나타내지 않으며, 변경 후 재평가 수치는 이번 문서에 추가하지 않았다.
+
+### 9.4 같은 출력 경로로 재실행
+
+3-4 추출은 `--out` 폴더가 있어도 다시 실행할 수 있다. 모델·입력 목록·수동 판정을 읽은 뒤, 기존 `*/candidates.json`이 있는 샘플 폴더에서 생성 파일인 `diff.png`, `mask.png`, `overlay.png`, `candidates.json`을 정리한다. 이번 실행에서 제외된 이미지의 이전 결과도 남지 않도록 처리한다. 빈 샘플 폴더나 이외 파일은 삭제하지 않는다.
+
+`candidates.csv`, `summary.json`, `evaluation.csv`, `evaluation.json`은 이번 실행 기준으로 갱신한다. 이전 결과를 보관하려면 다른 `--out`을 사용한다. 기존 생성 파일을 먼저 정리하므로 실행 중 중단되면 일부 결과만 남을 수 있다. 이 덮어쓰기 변경은 3-4 추출에 해당하며, 분류기 학습의 기존 모델 경로 보호는 유지한다.
+
+### 9.5 실행 순서
+
+프로젝트 루트의 `(pcb)` 환경에서 실행한다. 정합 결과가 먼저 준비되어 있어야 하며, 학습용 `registration` 폴더에는 trainval 정합 결과가 포함되어야 한다.
+
+1. 최초 학습용 후보 추출: 분류하지 않고 background를 포함한 후보를 저장한다.
+
+```powershell
+python tools/3-4_akaze_defect_candidates.py --split trainval --aligned outputs/akaze_inspection/registration --out outputs/akaze_inspection/defects_trainval --no-classifier
+```
+
+2. trainval 후보로 분류기를 학습한다. 기본 모델이 이미 있으면 재학습 시 `--out`으로 새 모델 경로를 지정한다.
+
+```powershell
+python tools/akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
+```
+
+3. test 후보를 추출하고 기본 모델로 종류를 예측한다. background 후보는 최종 BBox에서 제외한다. 같은 출력 경로로 재실행하면 갱신한다.
+
+```powershell
+python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test_classified
+```
+
+4. GUI에서 결과를 확인한다.
+
+```powershell
+python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test_classified
+```
+
+이미 기본 모델 학습을 마쳤다면 3번부터 실행한다. 다른 경로에 학습했다면 3번에 `--classifier 해당/모델.yml`을 추가한다. 학습 데이터나 후보 추출 설정을 바꾸면 재학습한다.
+
+`--out` 생략 시 저장 위치는 `outputs/akaze_inspection/defects`이며, `--aligned` 생략 시 입력은 `outputs/akaze_inspection/registration`이다. `--split` 기본값은 `all`이므로 test 최종 평가에는 `--split test`를 명시한다.
+
+이번 추가 정리는 현재 코드와 실행 주석을 확인해 작성했다. 분류기 학습·결함 추출·GUI 실행 및 변경 후 성능 검증은 수행하지 않았다.

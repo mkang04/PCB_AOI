@@ -1,11 +1,32 @@
 """저장된 정합 결과에서 결함 후보를 추출하고 Precision·Recall·F1을 평가한다.
 
-실행: python tools/3-4_akaze_defect_candidates.py --aligned outputs/akaze_inspection/registration
-python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test
+실행 순서 (프로젝트 루트에서, 정합 결과가 준비된 뒤 실행)
+
+1. 학습용 trainval 후보 추출 (분류기 학습 전이므로 --no-classifier 지정)
+python tools/3-4_akaze_defect_candidates.py --split trainval --aligned outputs/akaze_inspection/registration --out outputs/akaze_inspection/defects_trainval --no-classifier
+
+2. 후보 BBox별 분류기 학습 (최초 한 번, 학습 데이터·추출 설정을 바꾸면 재학습)
+python tools/akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
+
+3. 학습한 기본 모델로 test 후보 추출·종류 예측·평가 (background BBox 제외)
+python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test_classified
+
+4. GUI에서 BBox와 예측 종류 확인
+python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test_classified
+
+분류 없이 test 결함 후보만 추출·평가하려면
+python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test --no-classifier
+
+같은 --out으로 다시 실행하면 이전 후보 PNG·JSON과 집계·평가 파일을 갱신한다.
+분류기 학습에서 모델 경로가 이미 있다는 오류가 나면 학습 명령의 --out으로 새 경로를 지정한다.
+기본 모델: outputs/akaze_inspection/classifier/model.yml (--classifier 생략 시 자동 사용).
+모델이 없으면 먼저 1~2번을 실행한다. 이미 학습했다면 3번부터 실행한다.
+모델 경로를 변경한 경우 3번에 --classifier 변경한/모델.yml을 추가한다.
 출력: outputs/akaze_inspection/defects/ (후보 PNG·JSON, candidates.csv, evaluation.csv·json)
 흰색 강제 OK 영상도 처리한다. 원래 정합이 불량하면 원본 test와 temp를 비교한다.
 마스크 처리: 3×3 열림 → 템플릿 배선 경계 1px 제거 → 3×3 열림.
 최종 평가: --split test (각 정합 기록의 데이터 폴더에 있는 test.txt 기준).
+후보 종류 예측: --classifier outputs/akaze_inspection/classifier/model.yml
 """
 
 import argparse
@@ -15,6 +36,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+from akaze_roi_classifier import CLASS_NAMES, classify_candidates, load_classifier, read_labels
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,7 +123,6 @@ def extract_candidates(template, aligned, valid, threshold, kernel_size, min_are
     grouped[valid == 0] = 0
     count, labels, stats, _ = cv2.connectedComponentsWithStats(grouped, connectivity=8)
     candidates = []
-    overlay = cv2.cvtColor(aligned, cv2.COLOR_GRAY2BGR)
     for label in range(1, count):
         x, y, w, h = map(int, stats[label, :4])
         component = ((labels[y:y+h, x:x+w] == label) & (mask[y:y+h, x:x+w] > 0)).astype(np.uint8)
@@ -120,12 +142,20 @@ def extract_candidates(template, aligned, valid, threshold, kernel_size, min_are
                                area_pixels=area, centroid=centroid,
                                contours=[c.reshape(-1, 2).tolist() for c in contours]))
     candidates = suppress_overlaps(candidates, nms_iou)
+    return diff, mask, draw_candidates(aligned, candidates), candidates
+
+
+def draw_candidates(aligned, candidates):
+    overlay = cv2.cvtColor(aligned, cv2.COLOR_GRAY2BGR)
     for candidate in candidates:
         contours = [np.asarray(c, dtype=np.int32).reshape(-1, 1, 2) for c in candidate["contours"]]
         bbox = candidate["bbox"]
         cv2.drawContours(overlay, contours, -1, (0, 200, 255), 1)
         cv2.rectangle(overlay, (bbox[0], bbox[1]), (bbox[2]-1, bbox[3]-1), (0, 0, 255), 1)
-    return diff, mask, overlay, candidates
+        if "class_name" in candidate:
+            cv2.putText(overlay, candidate["class_name"], (bbox[0], max(14, bbox[1]-4)),
+                        cv2.FONT_HERSHEY_SIMPLEX, .45, (0, 0, 220), 1, cv2.LINE_AA)
+    return overlay
 
 
 def evaluate_boxes(predictions, truth, iou_threshold):
@@ -154,6 +184,25 @@ def metrics(tp, fp, fn):
                 f1=2*tp / (2*tp+fp+fn) if 2*tp+fp+fn else None)
 
 
+def evaluate_types(candidates, labels, iou_threshold):
+    per_class = []
+    for class_id in range(1, 7):
+        predicted = [c["bbox"] for c in candidates if c["class_id"] == class_id]
+        truth = [label[:4] for label in labels if label[4] == class_id]
+        counts = evaluate_boxes(predicted, truth, iou_threshold)
+        per_class.append(dict(class_id=class_id, class_name=CLASS_NAMES[class_id],
+                              **{key: counts[key] for key in ("tp", "fp", "fn", "precision", "recall", "f1")}))
+    overall = metrics(*(sum(row[key] for row in per_class) for key in ("tp", "fp", "fn")))
+    # 위치 매칭된 정답의 실제 종류(행)와 예측 종류(열 0~6)를 집계한다.
+    confusion = np.zeros((6, 7), np.int64)
+    spatial = evaluate_boxes([c["bbox"] for c in candidates], [label[:4] for label in labels], iou_threshold)
+    for match in spatial["matches"]:
+        actual = labels[match["gt_index"]][4]
+        predicted = candidates[match["candidate_index"]]["class_id"]
+        confusion[actual-1, predicted] += 1
+    return dict(**overall, per_class=per_class, confusion_matrix=confusion.tolist())
+
+
 def save_evaluation(records, output, iou_threshold):
     rows, excluded = [], []
     for result in records:
@@ -165,17 +214,16 @@ def save_evaluation(records, output, iou_threshold):
             label = json.loads(Path(diagnosis["label_path"]).read_text(encoding="utf-8-sig"))
             data = Path(diagnosis["config"]["data"])
             gt_path = data / label["src_label"]
-            truth = []
-            for line in gt_path.read_text(encoding="utf-8-sig").splitlines():
-                if not line.strip():
-                    continue
-                values = list(map(int, line.split()))
-                if len(values) != 5 or values[2] <= values[0] or values[3] <= values[1]:
-                    raise ValueError(f"잘못된 정답 BBox: {line}")
-                truth.append(values[:4])
+            labels = read_labels(gt_path)
+            truth = [label[:4] for label in labels]
             evaluation = evaluate_boxes([c["bbox"] for c in result["candidates"]], truth, iou_threshold)
-            rows.append(dict(id=result["id"], gt_path=str(gt_path), gt_count=len(truth),
-                             candidate_count=len(result["candidates"]), **evaluation))
+            row = dict(id=result["id"], gt_path=str(gt_path), gt_count=len(truth),
+                       candidate_count=len(result["candidates"]), **evaluation)
+            if result.get("classification_model"):
+                row["classification"] = evaluate_types(result["candidates"], labels, iou_threshold)
+                row.update({f"class_{key}": row["classification"][key]
+                            for key in ("tp", "fp", "fn", "precision", "recall", "f1")})
+            rows.append(row)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             excluded.append(dict(id=result["id"], reason=f"evaluation_error: {exc}"))
     totals = metrics(*(sum(row[key] for row in rows) for key in ("tp", "fp", "fn")))
@@ -183,8 +231,23 @@ def save_evaluation(records, output, iou_threshold):
                   iou_threshold=iou_threshold, matching="greedy IoU descending, one-to-one, class-agnostic",
                   aggregation="micro; skipped and invalid GT excluded; undefined metrics are null",
                   images=rows, excluded=excluded)
-    with (output / "evaluation.csv").open("x", encoding="utf-8-sig", newline="") as handle:
-        fields = ["id", "gt_count", "candidate_count", "tp", "fp", "fn", "precision", "recall", "f1"]
+    classified = [row["classification"] for row in rows if "classification" in row]
+    if classified:
+        typed_totals = metrics(*(sum(row[key] for row in classified) for key in ("tp", "fp", "fn")))
+        per_class = []
+        for index, class_id in enumerate(range(1, 7)):
+            counts = metrics(*(sum(row["per_class"][index][key] for row in classified) for key in ("tp", "fp", "fn")))
+            per_class.append(dict(class_id=class_id, class_name=CLASS_NAMES[class_id], **counts))
+        confusion = np.sum([row["confusion_matrix"] for row in classified], axis=0)
+        report["classification"] = dict(**typed_totals, evaluated_images=len(classified), per_class=per_class,
+            matching="IoU threshold and same predicted class; background predictions excluded",
+            confusion_rows=[CLASS_NAMES[cls] for cls in range(1, 7)],
+            confusion_columns=[CLASS_NAMES[cls] for cls in range(7)],
+            confusion_note="Location-matched pairs only; misses and unmatched predictions appear in TP/FP/FN",
+            confusion_matrix=confusion.tolist())
+    with (output / "evaluation.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+        fields = ["id", "gt_count", "candidate_count", "tp", "fp", "fn", "precision", "recall", "f1",
+                  "class_tp", "class_fp", "class_fn", "class_precision", "class_recall", "class_f1"]
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
@@ -211,6 +274,13 @@ def select_split(paths, split):
 
 
 def self_check():
+    typed = evaluate_types([dict(bbox=[0, 0, 10, 10], class_id=1)], [[0, 0, 10, 10, 1]], .3)
+    assert typed["tp"] == 1 and typed["fp"] == 0 and typed["fn"] == 0
+    wrong = evaluate_types([dict(bbox=[0, 0, 10, 10], class_id=2)], [[0, 0, 10, 10, 1]], .3)
+    assert wrong["tp"] == 0 and wrong["fp"] == 1 and wrong["fn"] == 1
+    assert wrong["confusion_matrix"][0][2] == 1
+    background = evaluate_types([dict(bbox=[0, 0, 10, 10], class_id=0)], [[0, 0, 10, 10, 1]], .3)
+    assert background["fp"] == 0 and background["fn"] == 1
     from unittest.mock import patch
     sample_paths = [Path("ok/train/diagnosis.json"), Path("ok/test/diagnosis.json")]
     def split_fixture(path, **kwargs):
@@ -222,6 +292,7 @@ def self_check():
         assert select_split(sample_paths, "all") == sample_paths
     template = np.full((40, 40), 255, np.uint8)
     image = template.copy()
+    assert np.array_equal(draw_candidates(image, []), cv2.cvtColor(image, cv2.COLOR_GRAY2BGR))
     image[10:16, 12:20] = 0
     image[:4, :4] = 0
     valid = np.full_like(image, 255)
@@ -307,18 +378,24 @@ def extract_dataset(args):
         paths = paths[:args.limit]
     if not paths:
         raise ValueError("정합 진단 JSON이 없습니다")
-    if args.out.exists():
-        raise ValueError("결과 폴더가 이미 있습니다. --out으로 새 폴더를 지정하세요")
+    classifier = load_classifier(args.classifier) if args.classifier else None
     reviews = {}
     review_path = args.aligned / "manual_reviews.csv"
     if review_path.exists():
         with review_path.open(encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 reviews[(row["status"], row["id"])] = row["judgment"]
-    args.out.mkdir(parents=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    # 이번 실행에서 제외된 이미지도 이전 결과가 GUI에 남지 않도록 생성 파일만 지운다.
+    for previous in args.out.glob("*/candidates.json"):
+        for name in ("diff.png", "mask.png", "overlay.png", "candidates.json"):
+            (previous.parent / name).unlink(missing_ok=True)
+    for name in ("summary.json", "evaluation.csv", "evaluation.json"):
+        (args.out / name).unlink(missing_ok=True)
     records = []
-    with (args.out / "candidates.csv").open("x", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["id", "index", "x1", "y1", "x2", "y2", "area_pixels"])
+    with (args.out / "candidates.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["id", "index", "x1", "y1", "x2", "y2", "area_pixels",
+                                                    "class_id", "class_name"])
         writer.writeheader()
         for index, path in enumerate(paths):
             result = dict(id=path.parent.name, diagnosis_path=str(path.resolve()))
@@ -343,16 +420,24 @@ def extract_dataset(args):
                 diff, mask, overlay, candidates = extract_candidates(template, aligned, valid,
                     args.diff_threshold, args.open_size, args.min_area,
                     args.box_pad, args.merge_gap, args.nms_iou, args.edge_ignore)
+                if classifier is not None:
+                    classify_candidates(classifier, template, aligned, candidates)
+                    candidates = [c for c in candidates if c["class_id"] != 0]
+                    for candidate_index, candidate in enumerate(candidates):
+                        candidate["index"] = candidate_index
+                    overlay = draw_candidates(aligned, candidates)
                 sample = args.out / result["id"]
-                sample.mkdir()
+                sample.mkdir(exist_ok=True)
                 for name, image in [("diff", diff), ("mask", mask), ("overlay", overlay)]:
                     write_png(sample / f"{name}.png", image)
-                result.update(status="processed", candidate_count=len(candidates), candidates=candidates)
+                result.update(status="processed", candidate_count=len(candidates), candidates=candidates,
+                              classification_model=str(args.classifier.resolve()) if args.classifier else None)
                 (sample / "candidates.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 for candidate in candidates:
                     x1, y1, x2, y2 = candidate["bbox"]
                     writer.writerow(dict(id=result["id"], index=candidate["index"],
-                                         x1=x1, y1=y1, x2=x2, y2=y2, area_pixels=candidate["area_pixels"]))
+                                         x1=x1, y1=y1, x2=x2, y2=y2, area_pixels=candidate["area_pixels"],
+                                         class_id=candidate.get("class_id"), class_name=candidate.get("class_name")))
                 handle.flush()
             except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
                 result.update(status="skipped", error=str(exc))
@@ -386,6 +471,12 @@ def main():
     parser.add_argument("--iou", type=float, default=.3, help="평가 BBox 매칭의 최소 IoU (기본 0.3)")
     parser.add_argument("--border-erode", type=int, default=3)
     parser.add_argument("--self-check", action="store_true")
+    classification = parser.add_mutually_exclusive_group()
+    classification.add_argument("--classifier", type=Path,
+                                default=ROOT / "outputs/akaze_inspection/classifier/model.yml",
+                                help="분류 모델 경로 (기본: outputs/akaze_inspection/classifier/model.yml)")
+    classification.add_argument("--no-classifier", dest="classifier", action="store_const", const=None,
+                                help="분류 없이 후보 추출 (최초 학습 데이터 생성용)")
     args = parser.parse_args()
     if args.self_check:
         self_check()
@@ -397,7 +488,7 @@ def main():
         parser.error("Invalid defect extraction options")
     try:
         extract_dataset(args)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
         parser.error(str(exc))
 
 
