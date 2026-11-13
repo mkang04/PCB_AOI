@@ -17,8 +17,7 @@ python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defec
 분류 없이 test 결함 후보만 추출·평가하려면
 python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test --no-classifier
 
-같은 --out으로 다시 실행하면 이전 후보 PNG·JSON과 집계·평가 파일을 갱신한다.
-분류기 학습에서 모델 경로가 이미 있다는 오류가 나면 학습 명령의 --out으로 새 경로를 지정한다.
+이미 생성된 폴더·모델 경로에서 오류가 나면 --out으로 새 경로를 지정한다.
 기본 모델: outputs/akaze_inspection/classifier/model.yml (--classifier 생략 시 자동 사용).
 모델이 없으면 먼저 1~2번을 실행한다. 이미 학습했다면 3번부터 실행한다.
 모델 경로를 변경한 경우 3번에 --classifier 변경한/모델.yml을 추가한다.
@@ -245,7 +244,7 @@ def save_evaluation(records, output, iou_threshold):
             confusion_columns=[CLASS_NAMES[cls] for cls in range(7)],
             confusion_note="Location-matched pairs only; misses and unmatched predictions appear in TP/FP/FN",
             confusion_matrix=confusion.tolist())
-    with (output / "evaluation.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+    with (output / "evaluation.csv").open("x", encoding="utf-8-sig", newline="") as handle:
         fields = ["id", "gt_count", "candidate_count", "tp", "fp", "fn", "precision", "recall", "f1",
                   "class_tp", "class_fp", "class_fn", "class_precision", "class_recall", "class_f1"]
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -378,6 +377,8 @@ def extract_dataset(args):
         paths = paths[:args.limit]
     if not paths:
         raise ValueError("정합 진단 JSON이 없습니다")
+    if args.out.exists():
+        raise ValueError("결과 폴더가 이미 있습니다. --out으로 새 폴더를 지정하세요")
     classifier = load_classifier(args.classifier) if args.classifier else None
     reviews = {}
     review_path = args.aligned / "manual_reviews.csv"
@@ -385,15 +386,9 @@ def extract_dataset(args):
         with review_path.open(encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 reviews[(row["status"], row["id"])] = row["judgment"]
-    args.out.mkdir(parents=True, exist_ok=True)
-    # 이번 실행에서 제외된 이미지도 이전 결과가 GUI에 남지 않도록 생성 파일만 지운다.
-    for previous in args.out.glob("*/candidates.json"):
-        for name in ("diff.png", "mask.png", "overlay.png", "candidates.json"):
-            (previous.parent / name).unlink(missing_ok=True)
-    for name in ("summary.json", "evaluation.csv", "evaluation.json"):
-        (args.out / name).unlink(missing_ok=True)
+    args.out.mkdir(parents=True)
     records = []
-    with (args.out / "candidates.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+    with (args.out / "candidates.csv").open("x", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["id", "index", "x1", "y1", "x2", "y2", "area_pixels",
                                                     "class_id", "class_name"])
         writer.writeheader()
@@ -427,7 +422,7 @@ def extract_dataset(args):
                         candidate["index"] = candidate_index
                     overlay = draw_candidates(aligned, candidates)
                 sample = args.out / result["id"]
-                sample.mkdir(exist_ok=True)
+                sample.mkdir()
                 for name, image in [("diff", diff), ("mask", mask), ("overlay", overlay)]:
                     write_png(sample / f"{name}.png", image)
                 result.update(status="processed", candidate_count=len(candidates), candidates=candidates,
