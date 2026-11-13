@@ -107,7 +107,11 @@
 ## 4. 결론
 
 1. **결함 추출 성능은 사실상 같다.** 성능만으로 한쪽을 고를 근거는 약하다.
-2. **3-x를 기본 파이프라인으로 권장한다.**
+2. **3-x를 최종 파이프라인으로 확정했다 (2026-11-13 팀 합의).**
+   - 실행 순서: `3-1_akaze_best.py` → `3-3_akaze_registration.py` → `3-4_akaze_defect_candidates.py`
+   - 보조: `3-3_akaze_review_ui.py`, `3-4_akaze_defect_review_ui.py` (눈으로 확인하는 GUI), `3-2_akaze_failure_compare.py` (실험용)
+   - 3-x가 불러 쓰는 파일: `0-1_make_warped.py`, `1-1_akaze_register.py`
+   - 2-x(2-1~2-3)는 원본 데이터 실험 기록으로 남기고 최종 흐름에서는 쓰지 않는다.
    - 틀어진 영상을 맞추는 흐름이라 실제 검사 상황에 더 가깝다.
    - 칸별 ECC 4×4, 배선 경계 1px 무시, 흰 바탕 처리, IoU 0.3 평가가 2-x와 같은 방식으로 이미 들어 있다.
    - 조각 병합, NMS, 수동 판정 CSV, 단계 분리, 자체 점검(`--self-check`)이 있다.
