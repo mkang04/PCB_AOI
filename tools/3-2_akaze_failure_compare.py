@@ -156,8 +156,6 @@ def main():
     args = parser.parse_args()
     if args.limit < 0 or args.nfeatures < 4 or not np.isfinite(args.ransac) or args.ransac <= 0:
         parser.error("옵션 범위를 확인하세요")
-    if args.out.exists():
-        parser.error("이미 존재하는 CSV입니다. --out으로 새 경로를 지정하세요")
     paths = sorted((args.warped / "labels").glob("*.json"))
     if args.ids:
         paths = [p for p in paths if p.stem in args.ids]
@@ -192,7 +190,7 @@ def main():
                    timing="shared_threshold_features_plus_matching_fit_quality; IO_GT_excluded")
         rows.append(row)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("x", encoding="utf-8-sig", newline="") as handle:
+    with args.out.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)

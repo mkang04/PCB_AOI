@@ -199,40 +199,124 @@ GUI 오른쪽의 **후보별 예측 종류**를 **확인할 항목** 위에 배�
 
 ### 9.4 같은 출력 경로로 재실행
 
-3-4 추출은 `--out` 폴더가 있어도 다시 실행할 수 있다. 모델·입력 목록·수동 판정을 읽은 뒤, 기존 `*/candidates.json`이 있는 샘플 폴더에서 생성 파일인 `diff.png`, `mask.png`, `overlay.png`, `candidates.json`을 정리한다. 이번 실행에서 제외된 이미지의 이전 결과도 남지 않도록 처리한다. 빈 샘플 폴더나 이외 파일은 삭제하지 않는다.
+3-2·3-3·3-4는 같은 명령어를 다시 실행하면 같은 출력 경로에 결과를 덮어쓴다. `--out`은 결과를 다른 곳에 보관하려는 경우에 지정한다.
 
-`candidates.csv`, `summary.json`, `evaluation.csv`, `evaluation.json`은 이번 실행 기준으로 갱신한다. 이전 결과를 보관하려면 다른 `--out`을 사용한다. 기존 생성 파일을 먼저 정리하므로 실행 중 중단되면 일부 결과만 남을 수 있다. 이 덮어쓰기 변경은 3-4 추출에 해당하며, 분류기 학습의 기존 모델 경로 보호는 유지한다.
+| 실행 파일 | 기본 출력 | 재실행 동작 |
+|---|---|---|
+| `3-2_akaze_failure_compare.py` | `outputs/akaze_failure_compare.csv` | 비교 CSV 갱신 |
+| `3-3_akaze_registration.py` | `outputs/akaze_inspection/registration` | 상태별 CSV·summary JSON·샘플별 진단 JSON과 PNG 갱신 |
+| `3-4_akaze_defect_candidates.py` | `outputs/akaze_inspection/defects` | 후보 CSV·평가 CSV/JSON·summary JSON·샘플별 후보 JSON과 PNG 갱신 |
+
+3-3은 입력 목록과 검출기를 준비한 뒤 기존 `ok`·`failed`·`review` 하위 샘플의 생성 파일을 정리한다. 상태가 달라지거나 실행 대상이 줄어도 과거 진단이 다음 추출에 섞이지 않는다. `manual_reviews.csv`는 유지하므로 정합 설정을 바꾸었다면 기존 수동 판정도 GUI에서 다시 확인한다.
+
+3-4는 입력 목록·모델·수동 판정을 읽은 뒤 기존 샘플의 `diff.png`, `mask.png`, `overlay.png`, `candidates.json`을 정리한다. 이번에 제외된 이미지의 과거 결과도 정리한다. 빈 샘플 폴더와 별도 메모 파일은 유지한다.
+
+생성 파일 정리 후 중단되면 결과가 일부만 남을 수 있다. 같은 명령어를 끝까지 다시 실행한다. 같은 출력 폴더를 쓰는 작업은 한 번에 하나씩 실행한다. 분류기 학습의 기존 모델 경로 보호는 유지한다.
 
 ### 9.5 실행 순서
 
-프로젝트 루트의 `(pcb)` 환경에서 실행한다. 정합 결과가 먼저 준비되어 있어야 하며, 학습용 `registration` 폴더에는 trainval 정합 결과가 포함되어야 한다.
-
-1. 최초 학습용 후보 추출: 분류하지 않고 background를 포함한 후보를 저장한다.
+프로젝트 최상위 `PCB_AOI` 폴더의 PowerShell에서 아래 순서로 실행한다. 원본 데이터, `trainval.txt`·`test.txt`, `dataset/warped_persp0`의 images·labels가 준비되어 있어야 한다.
 
 ```powershell
-python tools/3-4_akaze_defect_candidates.py --split trainval --aligned outputs/akaze_inspection/registration --out outputs/akaze_inspection/defects_trainval --no-classifier
+conda activate pcb
 ```
 
-2. trainval 후보로 분류기를 학습한다. 기본 모델이 이미 있으면 재학습 시 `--out`으로 새 모델 경로를 지정한다.
+1. trainval로 정합 조합을 선택한다. `outputs/akaze_inspection/comparison/best.json`이 준비되어 있으면 다음 단계로 진행한다. 3-1 스크립트는 기존 비교 폴더가 있으면 중단하므로 재선정 시 별도 `--out`을 지정한다.
+
+```powershell
+python tools/3-1_akaze_best.py
+```
+
+2. 필요하면 정합 실패 개선 설정 5개를 전체 입력에서 비교한다. 기본은 앞 30장이므로 전체 비교에는 `--limit 0`을 붙인다. 분석용 단계이며 이후 정합은 1번의 best.json을 사용한다.
+
+```powershell
+python tools/3-2_akaze_failure_compare.py --limit 0
+```
+
+3. 전체 이미지를 정합한다. `registration` 폴더에 저장된다.
+
+```powershell
+python tools/3-3_akaze_registration.py
+```
+
+4. 정합 GUI에서 양호·불량 판정을 저장하고 창을 닫는다. 수동 검토를 생략하면 자동 승인된 결과를 기준으로 후보를 추출한다.
+
+```powershell
+python tools/3-3_akaze_review_ui.py
+```
+
+5. 최초 학습용 trainval 후보를 추출한다. background를 포함하며 자동으로 `defects_trainval`에 저장된다.
+
+```powershell
+python tools/3-4_akaze_defect_candidates.py --split trainval --no-classifier
+```
+
+6. trainval 후보로 분류기를 학습한다. 기본 모델 `outputs/akaze_inspection/classifier/model.yml`이 이미 있으면 다음 단계로 진행한다. 재학습 시에는 `--out`으로 새 모델 경로를 지정하고 이후 추출에 `--classifier`로 그 경로를 지정한다.
 
 ```powershell
 python tools/akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
 ```
 
-3. test 후보를 추출하고 기본 모델로 종류를 예측한다. background 후보는 최종 BBox에서 제외한다. 같은 출력 경로로 재실행하면 갱신한다.
+7. 전체 이미지의 후보 추출·종류 예측·평가를 실행한다. background 후보는 최종 BBox에서 제외하며 `defects`에 저장한다.
 
 ```powershell
-python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test_classified
+python tools/3-4_akaze_defect_candidates.py
 ```
 
-4. GUI에서 결과를 확인한다.
+8. 전체 결과를 GUI에서 확인한다.
 
 ```powershell
-python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test_classified
+python tools/3-4_akaze_defect_review_ui.py
 ```
 
-이미 기본 모델 학습을 마쳤다면 3번부터 실행한다. 다른 경로에 학습했다면 3번에 `--classifier 해당/모델.yml`을 추가한다. 학습 데이터나 후보 추출 설정을 바꾸면 재학습한다.
+전체 결과에는 학습용 trainval이 포함된다. 최종 성능은 아래 test 전용 결과로 확인한다. 학습 데이터나 후보 추출 설정을 바꾸면 분류기를 재학습한다.
 
-`--out` 생략 시 저장 위치는 `outputs/akaze_inspection/defects`이며, `--aligned` 생략 시 입력은 `outputs/akaze_inspection/registration`이다. `--split` 기본값은 `all`이므로 test 최종 평가에는 `--split test`를 명시한다.
+### 9.6 test 데이터만 실행하는 순서
 
-이번 추가 정리는 현재 코드와 실행 주석을 확인해 작성했다. 분류기 학습·결함 추출·GUI 실행 및 변경 후 성능 검증은 수행하지 않았다.
+`test.txt`에 포함된 평가용 이미지만 처리한다. 위에서 만든 best.json과 분류기 모델을 재사용한다. 두 파일이 준비되어 있다면 다음 명령어를 순서대로 실행한다.
+
+1. test 이미지만 정합한다. 출력은 자동으로 `registration_test`가 된다.
+
+```powershell
+python tools/3-3_akaze_registration.py --split test
+```
+
+2. test 정합 GUI에서 판정을 저장하고 창을 닫는다. GUI 입력 경로는 아래처럼 지정한다.
+
+```powershell
+python tools/3-3_akaze_review_ui.py --results outputs/akaze_inspection/registration_test
+```
+
+3. test 후보 추출·종류 예측·평가를 실행한다. 입력은 자동으로 `registration_test`, 출력은 `defects_test`가 된다.
+
+```powershell
+python tools/3-4_akaze_defect_candidates.py --split test
+```
+
+4. test 결과를 GUI에서 확인한다.
+
+```powershell
+python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
+```
+
+최종 지표는 `outputs/akaze_inspection/defects_test/evaluation.json`에 저장된다. 분류 없이 위치 후보만 확인하려면 3번 대신 아래 명령어를 실행한다. 같은 `defects_test` 결과가 갱신된다.
+
+```powershell
+python tools/3-4_akaze_defect_candidates.py --split test --no-classifier
+```
+
+`--aligned`·`--out`을 직접 지정하면 해당 경로가 우선한다. 3-4의 `--split trainval`은 `registration`을 읽고 `defects_trainval`에 저장한다. 옵션 없는 실행은 전체 범위다.
+
+### 9.7 코드 자체 검증 명령어
+
+데이터셋의 test 평가와 별도로 코드 자체 검증을 실행할 수 있다.
+
+```powershell
+python tools/3-3_akaze_registration.py --self-check
+python tools/3-4_akaze_defect_candidates.py --self-check
+python tools/check_akaze_overwrite.py
+```
+
+덮어쓰기 검증은 임시 폴더에서 3-2·3-3·3-4를 두 번씩 실행한다. CSV 재저장, 과거 생성 파일 정리, 수동 판정·메모 유지와 test 기본 경로를 확인한다. 입력 오류·제외 경로를 사용하며 실제 데이터셋 결과는 변경하지 않는다. 전체 데이터 재처리·GUI 확인과 변경 후 성능 재평가는 별도로 실행해야 한다.
+
+변경 후 위 세 검증 명령어가 모두 통과했다. 실제 test 이미지 `00041200` 한 장도 임시 경로에서 정합과 분류 없는 후보 추출을 두 번 실행해 PNG·JSON·CSV 재저장을 확인했다. 전체 test 평가와 분류기를 적용한 재실행, GUI 동작은 이번 검증에 포함하지 않았다.
