@@ -12,8 +12,8 @@
   <out>/labels/{id}.json            정답 정보 (H, 변형 파라미터, 설정값)
 
 사용 예
-  python tools/make_warped.py --limit 5
-  python tools/make_warped.py --list assign_Mihyun.txt
+  python tools/0-1_make_warped.py --limit 5
+  python tools/0-1_make_warped.py --list assign_Mihyun.txt
 """
 
 import argparse

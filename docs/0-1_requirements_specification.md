@@ -2,7 +2,7 @@
 
 - 작성일: 2026-11-10
 - 버전: 0.1 (검토용 초안)
-- 근거: [ORB–AKAZE 유사변환 비교](orb_vs_akaze_similarity.md), [AKAZE 실험 결과](akaze_register_results.md), 현재 프로젝트 대화
+- 근거: [ORB–AKAZE 유사변환 비교](1-3_orb_vs_akaze_similarity.md), [AKAZE 실험 결과](1-2_akaze_register_results.md), 현재 프로젝트 대화
 - 별도의 ‘요구명세서 만드는 채팅’은 제공되지 않아 반영하지 않았다. 수치 목표와 미확정 정책은 아래에서 구분한다.
 
 ## 1. 목적과 범위

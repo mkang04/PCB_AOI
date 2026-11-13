@@ -1,6 +1,6 @@
 """원본 검사 영상의 흰색 비율이 지정 비율을 초과하는 개수만 출력한다.
 
-python tools/count_white_test_images.py
+python tools/2-0_count_white_test_images.py
 결과 파일은 저장하지 않는다. 기본 흰색 기준: 회색 밝기 128 이상.
 조건에 맞는 이미지를 표시한다. 아무 키=다음, Q/Esc 또는 창 닫기=종료.
 왼쪽은 같은 ID의 원본 temp, 오른쪽은 조건에 맞는 원본 test다.
@@ -19,7 +19,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from make_warped import DEFAULT_DATA, PROJECT_ROOT, imread_gray
+import importlib
+import sys
+
+# 도구 파일 이름 앞에 번호(예: 0-1_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_make_warped = importlib.import_module("0-1_make_warped")
+DEFAULT_DATA, PROJECT_ROOT, imread_gray = _make_warped.DEFAULT_DATA, _make_warped.PROJECT_ROOT, _make_warped.imread_gray
 
 
 def read_alignment_statuses(root, selected_ids):

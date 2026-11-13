@@ -5,7 +5,7 @@ DeepPCB의 test와 temp는 template matching으로 맞춰져 있지만, 0.5px �
 이 스크립트는 원본 PCBData는 그대로 두고, 복사본 폴더에 정합된 test 영상을 만든다.
 
 정합 방법: AKAZE 특징점 → 매칭(비율 검사 0.75 + 중복 제거) → RANSAC 3px 유사 변환.
-특징점 추출과 변환 추정은 akaze_register.py의 extract(), estimate()를 그대로 쓴다.
+특징점 추출과 변환 추정은 1-1_akaze_register.py의 extract(), estimate()를 그대로 쓴다.
 정답 변환이 없으므로 격자 오차 평가는 하지 않는다.
 
 매칭 방식(--match)
@@ -14,12 +14,12 @@ DeepPCB의 test와 temp는 template matching으로 맞춰져 있지만, 0.5px �
                  오매칭되는 것을 막는다. 비율 검사의 경쟁 후보도 근처 점으로 한정돼 맞는 짝이 덜 버려진다.
                  반경 안에 후보가 하나뿐이면 경쟁자가 없으므로 그 짝을 인정한다.
   global       : 기존 방식. 영상 전체에서 짝을 찾는다 (akaze_register.register()와 같은 결과).
-  1500쌍 비교 결과는 docs/guided_matching_results.md 참고.
+  1500쌍 비교 결과는 docs/2-2_guided_matching_results.md 참고.
 
 흰 바탕 영상은 정합을 생략한다(--white-skip, 기본 99.7%).
 원본 test에서 흰색(밝기 --white-threshold 128 이상) 픽셀 비율이 기준 이상이면, 흰 바탕에 결함 점만 있는 영상이다.
 맞출 배선이 거의 없고 결함이 뚜렷해 정합이 필요 없으므로 바로 통과(ok)로 보고 원본 test를 그대로 쓴다.
-(흰색 기준은 tools/count_white_test_images.py와 같다.)
+(흰색 기준은 tools/2-0_count_white_test_images.py와 같다.)
 
 원본은 이미 거의 맞춰져 있으므로, 추정한 변환이 너무 크면(이동·회전·크기 한도 초과) 틀린 정합으로 보고
 원본 test를 그대로 쓴다(applied = "identity"). 정합에 실패한 경우도 같다.
@@ -30,7 +30,7 @@ DeepPCB의 test와 temp는 template matching으로 맞춰져 있지만, 0.5px �
   칸 사이는 선형 보간으로 이어 붙여 픽셀별 이동 지도를 만든 뒤 다시 옮긴다.
   칸 하나에 평행이동 하나만 허용하므로, 칸보다 훨씬 작은 결함을 따라 움직여 지워 버리지 않는다.
   1단계를 적용하지 않은 쌍(원본 test 그대로)에도 같은 2단계를 적용한다.
-  trainval 시험 결과는 docs/local_alignment_trainval.md 참고.
+  trainval 시험 결과는 docs/2-3_local_alignment_trainval.md 참고.
 
 출력 (<out>/)
   <ID>/temp.jpg        원본 temp 복사본
@@ -42,11 +42,11 @@ DeepPCB의 test와 temp는 template matching으로 맞춰져 있지만, 0.5px �
   <ID>.json            정합 결과 (변환 행렬, 이동·회전·크기, 내점 수, 판정, 칸별 이동량)
   summary.json         전체 요약
 
-diff_candidates.py에서 사용:
-  python tools/diff_candidates.py --source aligned --aligned dataset/PCBData_aligned
+2-1_diff_candidates.py에서 사용:
+  python tools/2-1_diff_candidates.py --source aligned --aligned dataset/PCBData_aligned
 
-실행: python tools/align_pcbdata.py --limit 30
-전체: python tools/align_pcbdata.py --limit 0
+실행: python tools/2-2_align_pcbdata.py --limit 30
+전체: python tools/2-2_align_pcbdata.py --limit 0
 """
 
 import argparse
@@ -58,9 +58,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from akaze_register import estimate, extract
-from label_quiz import DEFAULT_DATA, PROJECT_ROOT, SPLITS, imread_gray, load_pairs
-from make_warped import imwrite
+import importlib
+import sys
+
+# 도구 파일 이름 앞에 번호(예: 0-1_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_akaze_register = importlib.import_module("1-1_akaze_register")
+estimate, extract = _akaze_register.estimate, _akaze_register.extract
+_label_quiz = importlib.import_module("0-2_label_quiz")
+DEFAULT_DATA, PROJECT_ROOT, SPLITS, imread_gray, load_pairs = _label_quiz.DEFAULT_DATA, _label_quiz.PROJECT_ROOT, _label_quiz.SPLITS, _label_quiz.imread_gray, _label_quiz.load_pairs
+_make_warped = importlib.import_module("0-1_make_warped")
+imwrite = _make_warped.imwrite
 
 DEFAULT_OUT = PROJECT_ROOT / "dataset" / "PCBData_aligned"
 

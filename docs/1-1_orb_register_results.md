@@ -2,7 +2,7 @@
 
 - 실행일: 2026-11-10
 - 대상: `dataset/warped`의 틀어진 영상 1500쌍 전체
-- 명령: `python tools/orb_register.py --limit 0 --save-preview 10`
+- 명령: `python tools/orb_register.py --limit 0 --save-preview 10` (이 스크립트는 이후 커밋 d54b9b4에서 삭제됨)
 - 결과 폴더: `outputs/orb/` (전체 요약은 `outputs/orb/summary.json`)
 
 ---
@@ -179,9 +179,9 @@
 
 ## 3. 권장 모델(유사 변환, 원근 없음) 성능 요약
 
-`tools/orb_model_register.py`는 `akaze_register.py`와 같은 정합·평가 절차에 검출기만 ORB(`nfeatures=3000`, `fastThreshold=10`)로 둔 스크립트다.
+`tools/1-2_orb_model_register.py`는 `1-1_akaze_register.py`와 같은 정합·평가 절차에 검출기만 ORB(`nfeatures=3000`, `fastThreshold=10`)로 둔 스크립트다.
 변환 모델(`--model`)을 고를 수 있고, 기본 입력은 원근 없는 데이터 `dataset/warped_persp0`이다.
-모델과 원근 데이터에 대한 설명은 [akaze_register_results.md 3장](akaze_register_results.md#3-변환-모델-비교-호모그래피--어파인--유사-변환)을 참고한다.
+모델과 원근 데이터에 대한 설명은 [1-2_akaze_register_results.md 3장](1-2_akaze_register_results.md#3-변환-모델-비교-호모그래피--어파인--유사-변환)을 참고한다.
 
 ### 3-1. 모델 비교 (원근 없음)
 
@@ -200,7 +200,7 @@ ORB에서도 AKAZE와 마찬가지로 **유사 변환이 가장 좋다**.
 
 ### 3-2. 유사 변환 성능 요약
 
-- 명령: `python tools/orb_model_register.py --limit 0 --save-preview 10 --model similarity`
+- 명령: `python tools/1-2_orb_model_register.py --limit 0 --save-preview 10 --model similarity`
 - 시간 측정을 넣은 뒤 단독으로 다시 실행했다. 판정 결과(ok 1155 / review 246 / failed 99)는 3-1의 실행과 똑같이 다시 나왔다.
 
 | 지표 | 값 | 계산 방법 |
