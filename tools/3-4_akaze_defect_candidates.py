@@ -3,21 +3,21 @@
 실행 순서 (프로젝트 루트에서, 정합 결과가 준비된 뒤 실행)
 
 1. 학습용 trainval 후보 추출 (분류기 학습 전이므로 --no-classifier 지정)
-python tools/3-4_akaze_defect_candidates.py --split trainval --aligned outputs/akaze_inspection/registration --out outputs/akaze_inspection/defects_trainval --no-classifier
+python tools/3-4_akaze_defect_candidates.py --split trainval --no-classifier
 
 2. 후보 BBox별 분류기 학습 (최초 한 번, 학습 데이터·추출 설정을 바꾸면 재학습)
 python tools/akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
 
 3. 학습한 기본 모델로 test 후보 추출·종류 예측·평가 (background BBox 제외)
-python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test_classified
+python tools/3-4_akaze_defect_candidates.py --split test
 
 4. GUI에서 BBox와 예측 종류 확인
-python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test_classified
+python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
 
 분류 없이 test 결함 후보만 추출·평가하려면
-python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test --no-classifier
+python tools/3-4_akaze_defect_candidates.py --split test --no-classifier
 
-이미 생성된 폴더·모델 경로에서 오류가 나면 --out으로 새 경로를 지정한다.
+같은 출력 폴더로 재실행하면 생성 결과를 갱신한다.
 기본 모델: outputs/akaze_inspection/classifier/model.yml (--classifier 생략 시 자동 사용).
 모델이 없으면 먼저 1~2번을 실행한다. 이미 학습했다면 3번부터 실행한다.
 모델 경로를 변경한 경우 3번에 --classifier 변경한/모델.yml을 추가한다.
@@ -244,7 +244,7 @@ def save_evaluation(records, output, iou_threshold):
             confusion_columns=[CLASS_NAMES[cls] for cls in range(7)],
             confusion_note="Location-matched pairs only; misses and unmatched predictions appear in TP/FP/FN",
             confusion_matrix=confusion.tolist())
-    with (output / "evaluation.csv").open("x", encoding="utf-8-sig", newline="") as handle:
+    with (output / "evaluation.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         fields = ["id", "gt_count", "candidate_count", "tp", "fp", "fn", "precision", "recall", "f1",
                   "class_tp", "class_fp", "class_fn", "class_precision", "class_recall", "class_f1"]
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -377,8 +377,6 @@ def extract_dataset(args):
         paths = paths[:args.limit]
     if not paths:
         raise ValueError("정합 진단 JSON이 없습니다")
-    if args.out.exists():
-        raise ValueError("결과 폴더가 이미 있습니다. --out으로 새 폴더를 지정하세요")
     classifier = load_classifier(args.classifier) if args.classifier else None
     reviews = {}
     review_path = args.aligned / "manual_reviews.csv"
@@ -386,9 +384,14 @@ def extract_dataset(args):
         with review_path.open(encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 reviews[(row["status"], row["id"])] = row["judgment"]
-    args.out.mkdir(parents=True)
+    # 제외된 이미지도 이전 결과가 남지 않도록 생성 파일만 정리한다.
+    for sample in args.out.glob("*"):
+        if sample.is_dir():
+            for name in ("diff.png", "mask.png", "overlay.png", "candidates.json"):
+                (sample / name).unlink(missing_ok=True)
+    args.out.mkdir(parents=True, exist_ok=True)
     records = []
-    with (args.out / "candidates.csv").open("x", encoding="utf-8-sig", newline="") as handle:
+    with (args.out / "candidates.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["id", "index", "x1", "y1", "x2", "y2", "area_pixels",
                                                     "class_id", "class_name"])
         writer.writeheader()
@@ -422,7 +425,7 @@ def extract_dataset(args):
                         candidate["index"] = candidate_index
                     overlay = draw_candidates(aligned, candidates)
                 sample = args.out / result["id"]
-                sample.mkdir()
+                sample.mkdir(exist_ok=True)
                 for name, image in [("diff", diff), ("mask", mask), ("overlay", overlay)]:
                     write_png(sample / f"{name}.png", image)
                 result.update(status="processed", candidate_count=len(candidates), candidates=candidates,
@@ -450,8 +453,8 @@ def extract_dataset(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aligned", type=Path, default=ROOT / "outputs/akaze_inspection/registration")
-    parser.add_argument("--out", type=Path, default=ROOT / "outputs/akaze_inspection/defects")
+    parser.add_argument("--aligned", type=Path, help="생략하면 test는 registration_test, 그 외 registration")
+    parser.add_argument("--out", type=Path, help="생략하면 split에 따른 기본 폴더에 덮어쓰기")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--split", choices=["all", "trainval", "test"], default="all",
                         help="test는 test.txt에 포함된 최종 평가 대상만 처리")
@@ -476,6 +479,12 @@ def main():
     if args.self_check:
         self_check()
         return
+    if args.aligned is None:
+        suffix = "_test" if args.split == "test" else ""
+        args.aligned = ROOT / f"outputs/akaze_inspection/registration{suffix}"
+    if args.out is None:
+        suffix = "" if args.split == "all" else f"_{args.split}"
+        args.out = ROOT / f"outputs/akaze_inspection/defects{suffix}"
     if (not 0 <= args.diff_threshold < 255 or args.open_size < 1 or args.open_size % 2 == 0
             or args.min_area < 1 or args.box_pad < 0 or args.merge_gap < 0
             or not 0 < args.nms_iou <= 1 or args.edge_ignore < 0 or args.border_erode < 0

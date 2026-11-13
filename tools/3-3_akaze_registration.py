@@ -1,7 +1,7 @@
 """저장된 최우수 조합으로 전체 정합과 칸별 ECC 미세 보정을 수행한다.
 
 실행: python tools/3-3_akaze_registration.py
-python tools/3-3_akaze_registration.py --split test --out outputs/akaze_inspection/registration_test
+python tools/3-3_akaze_registration.py --split test
 기존 comparison.csv 또는 정합 summary.json도 --selection으로 사용할 수 있다.
 출력: outputs/akaze_inspection/registration/ (상태별 CSV, JSON, PNG)
 """
@@ -62,7 +62,8 @@ def main():
     parser.add_argument("--selection", type=Path, default=PROJECT_ROOT / "outputs/akaze_inspection/comparison/best.json")
     parser.add_argument("--data", type=Path, help="Override the saved dataset location")
     parser.add_argument("--warped", type=Path, help="Override the saved warped-image location")
-    parser.add_argument("--out", type=Path, default=PROJECT_ROOT / "outputs/akaze_inspection/registration")
+    parser.add_argument("--out", type=Path, help="생략하면 split에 따른 기본 폴더에 덮어쓰기")
+    parser.add_argument("--split", choices=["all", "trainval", "test"], default="all")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--ids", nargs="+")
     parser.add_argument("--local-grid", type=int, default=4)
@@ -75,8 +76,9 @@ def main():
     if (args.limit < 0 or args.local_grid < 0 or not np.isfinite(args.local_max_shift)
             or args.local_max_shift <= 0):
         parser.error("Invalid registration options")
-    if args.out.exists():
-        parser.error("Output folder exists; choose a new --out")
+    if args.out is None:
+        suffix = "_test" if args.split == "test" else ""
+        args.out = PROJECT_ROOT / f"outputs/akaze_inspection/registration{suffix}"
     try:
         best = load_selection(args.selection)
         args.nfeatures = best["nfeatures"]
@@ -231,6 +233,8 @@ def diagnose_main(args, best):
     args.bidirectional_ratio = best["bidirectional_ratio"]
     args.cycle_check = best["cycle_check"]
     paths = sorted((args.warped / "labels").glob("*.json"))
+    if args.split != "all":
+        paths = comparison.trainval_paths(paths, (args.data / f"{args.split}.txt").read_text(encoding="utf-8-sig"))
     if args.ids:
         paths = [p for p in paths if p.stem in args.ids]
     if args.limit:
@@ -241,6 +245,13 @@ def diagnose_main(args, best):
     if factory is None:
         raise ValueError("OpenCV 5 contrib의 xfeatures2d.AKAZE_create가 필요합니다")
     detector = factory(threshold=args.threshold, max_points=args.nfeatures)
+    # 상태 변경·대상 축소 시 과거 생성 파일이 다음 단계에 섞이지 않게 한다.
+    for status in ("ok", "failed", "review"):
+        for folder in (args.out / status).glob("*"):
+            if folder.is_dir():
+                for name in ("diagnosis.json", "keypoints.png", "matches.png", "aligned_global.png",
+                             "aligned.png", "valid_mask.png", "overlay.png"):
+                    (folder / name).unlink(missing_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
     config = {k: str(v.resolve()) if isinstance(v, Path) else v for k, v in vars(args).items()}
     config.update(model="similarity", selection=best,
@@ -258,7 +269,7 @@ def diagnose_main(args, best):
     status_ids = {"ok": [], "failed": [], "review": []}
     with ExitStack() as stack:
         handles = {s: stack.enter_context((args.out / filename).open(
-            "x", encoding="utf-8-sig", newline=""))
+            "w", encoding="utf-8-sig", newline=""))
             for s, filename in [("ok", "successes.csv"), ("failed", "failures.csv"),
                                 ("review", "reviews.csv")]}
         writers = {s: csv.DictWriter(h, fieldnames=fields, extrasaction="ignore") for s, h in handles.items()}
@@ -301,7 +312,7 @@ def diagnose_main(args, best):
                     for reason in record["review_reasons"]:
                         review_counts[reason] = review_counts.get(reason, 0) + 1
                 folder = args.out / record["status"] / path.stem
-                folder.mkdir(parents=True)
+                folder.mkdir(parents=True, exist_ok=True)
                 record.update(config=config, artifacts=[], artifact_error=None,
                               diagnosis_path=str((folder / "diagnosis.json").resolve()))
                 if state is not None:
