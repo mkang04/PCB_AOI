@@ -29,6 +29,9 @@ seaborn>=0.13
 # Desktop app (tools/0-2_label_quiz.py)
 PySide6>=6.6
 
+# Inspection results dashboard
+streamlit>=1.56,<2
+
 # Jupyter notebook
 jupyter
 ipykernel
