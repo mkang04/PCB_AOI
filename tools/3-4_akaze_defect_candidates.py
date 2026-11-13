@@ -1,11 +1,11 @@
 """저장된 정합 결과에서 결함 후보를 추출하고 Precision·Recall·F1을 평가한다.
 
 실행: python tools/3-4_akaze_defect_candidates.py --aligned outputs/akaze_inspection/registration
+python tools/3-4_akaze_defect_candidates.py --split test --aligned outputs/akaze_inspection/registration_test --out outputs/akaze_inspection/defects_test
 출력: outputs/akaze_inspection/defects/ (후보 PNG·JSON, candidates.csv, evaluation.csv·json)
 흰색 강제 OK 영상도 처리한다. 원래 정합이 불량하면 원본 test와 temp를 비교한다.
 마스크 처리: 3×3 열림 → 템플릿 배선 경계 1px 제거 → 3×3 열림.
 최종 평가: --split test (각 정합 기록의 데이터 폴더에 있는 test.txt 기준).
-같은 --out으로 재실행하면 이전 후보·평가 파일을 정리하고 이번 실행 결과로 덮어쓴다.
 """
 
 import argparse
@@ -17,7 +17,6 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_FILES = ("diff.png", "mask.png", "overlay.png", "candidates.json")
 
 
 def read_gray(path):
@@ -184,7 +183,7 @@ def save_evaluation(records, output, iou_threshold):
                   iou_threshold=iou_threshold, matching="greedy IoU descending, one-to-one, class-agnostic",
                   aggregation="micro; skipped and invalid GT excluded; undefined metrics are null",
                   images=rows, excluded=excluded)
-    with (output / "evaluation.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+    with (output / "evaluation.csv").open("x", encoding="utf-8-sig", newline="") as handle:
         fields = ["id", "gt_count", "candidate_count", "tp", "fp", "fn", "precision", "recall", "f1"]
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -212,29 +211,7 @@ def select_split(paths, split):
 
 
 def self_check():
-    from tempfile import TemporaryDirectory
     from unittest.mock import patch
-    with TemporaryDirectory() as temporary:
-        root = Path(temporary)
-        aligned = root / "registration"
-        aligned.mkdir()
-        output = root / "defects"
-        old_sample = output / "old_id"
-        old_sample.mkdir(parents=True)
-        for name in SAMPLE_FILES:
-            (old_sample / name).write_bytes(b"old")
-        (output / "summary.json").write_text("old", encoding="utf-8")
-        (output / "notes.txt").write_text("keep", encoding="utf-8")
-        prepare_output(output, aligned, {"new_id"})
-        assert not old_sample.exists() and not (output / "summary.json").exists()
-        assert (output / "notes.txt").read_text(encoding="utf-8") == "keep"
-        prepare_output(output, aligned, {"new_id"})
-        try:
-            prepare_output(aligned, aligned, set())
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("Input folder must be protected")
     sample_paths = [Path("ok/train/diagnosis.json"), Path("ok/test/diagnosis.json")]
     def split_fixture(path, **kwargs):
         if path.name == "diagnosis.json":
@@ -320,24 +297,6 @@ def self_check():
     print("결함 후보·BBox·Contour·영역 제외·정합 승인 검증 통과 (파일 저장 없음)")
 
 
-def prepare_output(output, aligned, current_ids):
-    target, source = output.resolve(), aligned.resolve()
-    if target == source or target in source.parents:
-        raise ValueError("출력은 정합 입력 폴더 또는 그 상위 폴더로 지정할 수 없습니다")
-    output.mkdir(parents=True, exist_ok=True)
-    samples = [folder for folder in output.iterdir() if folder.is_dir()
-               and (folder.name in current_ids or (folder / "candidates.json").is_file())]
-    if any(folder.is_symlink() or folder.resolve().parent != target for folder in samples):
-        raise ValueError("결과 폴더 안의 외부 경로 연결은 덮어쓸 수 없습니다")
-    for folder in samples:
-        for name in SAMPLE_FILES:
-            (folder / name).unlink(missing_ok=True)
-        if not any(folder.iterdir()):
-            folder.rmdir()
-    for name in ("candidates.csv", "summary.json", "evaluation.csv", "evaluation.json"):
-        (output / name).unlink(missing_ok=True)
-
-
 def extract_dataset(args):
     paths = sorted(args.aligned.glob("*/*/diagnosis.json"))
     paths = select_split(paths, args.split)
@@ -348,20 +307,21 @@ def extract_dataset(args):
         paths = paths[:args.limit]
     if not paths:
         raise ValueError("정합 진단 JSON이 없습니다")
+    if args.out.exists():
+        raise ValueError("결과 폴더가 이미 있습니다. --out으로 새 폴더를 지정하세요")
     reviews = {}
     review_path = args.aligned / "manual_reviews.csv"
     if review_path.exists():
         with review_path.open(encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 reviews[(row["status"], row["id"])] = row["judgment"]
-    prepare_output(args.out, args.aligned, set(ids))
+    args.out.mkdir(parents=True)
     records = []
-    with (args.out / "candidates.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+    with (args.out / "candidates.csv").open("x", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["id", "index", "x1", "y1", "x2", "y2", "area_pixels"])
         writer.writeheader()
         for index, path in enumerate(paths):
             result = dict(id=path.parent.name, diagnosis_path=str(path.resolve()))
-            sample = args.out / result["id"]
             try:
                 record = json.loads(path.read_text(encoding="utf-8-sig"))
                 if record["id"] != result["id"]:
@@ -383,7 +343,8 @@ def extract_dataset(args):
                 diff, mask, overlay, candidates = extract_candidates(template, aligned, valid,
                     args.diff_threshold, args.open_size, args.min_area,
                     args.box_pad, args.merge_gap, args.nms_iou, args.edge_ignore)
-                sample.mkdir(exist_ok=True)
+                sample = args.out / result["id"]
+                sample.mkdir()
                 for name, image in [("diff", diff), ("mask", mask), ("overlay", overlay)]:
                     write_png(sample / f"{name}.png", image)
                 result.update(status="processed", candidate_count=len(candidates), candidates=candidates)
@@ -394,11 +355,6 @@ def extract_dataset(args):
                                          x1=x1, y1=y1, x2=x2, y2=y2, area_pixels=candidate["area_pixels"]))
                 handle.flush()
             except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
-                if sample.is_dir():
-                    for name in SAMPLE_FILES:
-                        (sample / name).unlink(missing_ok=True)
-                result.pop("candidates", None)
-                result.pop("candidate_count", None)
                 result.update(status="skipped", error=str(exc))
             records.append(result)
             print(f"[{index+1}/{len(paths)}] {result['id']}: {result['status']}")

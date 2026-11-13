@@ -1,10 +1,9 @@
 """저장된 최우수 조합으로 전체 정합과 칸별 ECC 미세 보정을 수행한다.
 
 실행: python tools/3-3_akaze_registration.py
-기본 선택 파일: outputs/akaze_inspection/comparison/best.json
+python tools/3-3_akaze_registration.py --split test --out outputs/akaze_inspection/registration_test
 기존 comparison.csv 또는 정합 summary.json도 --selection으로 사용할 수 있다.
 출력: outputs/akaze_inspection/registration/ (상태별 CSV, JSON, PNG)
-test만 정합: --split test --out outputs/akaze_inspection/registration_test
 """
 
 import argparse
@@ -65,8 +64,6 @@ def main():
     parser.add_argument("--warped", type=Path, help="Override the saved warped-image location")
     parser.add_argument("--out", type=Path, default=PROJECT_ROOT / "outputs/akaze_inspection/registration")
     parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument("--split", choices=["all", "trainval", "test"], default="all",
-                        help="test는 test.txt의 ID만 정합, 기본은 전체")
     parser.add_argument("--ids", nargs="+")
     parser.add_argument("--local-grid", type=int, default=4)
     parser.add_argument("--local-max-shift", type=float, default=5.)
@@ -95,10 +92,7 @@ def main():
         args.warped = args.warped or Path(best.get("warped", PROJECT_ROOT / "dataset/warped_persp0"))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(f"Cannot load selection: {exc}")
-    try:
-        diagnose_main(args, best)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+    diagnose_main(args, best)
 
 
 def diagnose(moving, reference, detector, args):
@@ -237,9 +231,6 @@ def diagnose_main(args, best):
     args.bidirectional_ratio = best["bidirectional_ratio"]
     args.cycle_check = best["cycle_check"]
     paths = sorted((args.warped / "labels").glob("*.json"))
-    if args.split != "all":
-        split_path = args.data / f"{args.split}.txt"
-        paths = comparison.trainval_paths(paths, split_path.read_text(encoding="utf-8-sig"))
     if args.ids:
         paths = [p for p in paths if p.stem in args.ids]
     if args.limit:
@@ -382,8 +373,6 @@ def local_summary(shifts):
 
 
 def self_check():
-    sample_paths = [Path("train.json"), Path("test.json")]
-    assert comparison.trainval_paths(sample_paths, "group/test.jpg group/test.txt\n") == sample_paths[1:]
     reference = np.full((128, 128), 255, np.uint8)
     reference[10:110, 20:40] = 0
     reference[35:55, 10:115] = 0

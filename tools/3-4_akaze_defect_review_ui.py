@@ -1,7 +1,7 @@
 """결함 후보 검토 GUI.
 
 실행: python tools/3-4_akaze_defect_review_ui.py
-
+python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
 W/S=이전·다음 이미지, A/D=이전·다음 모드. 휠=확대/축소, 드래그=이동.
 기존 정합 리뷰의 ImageView와 글꼴·경로 처리를 재사용한다.
 """
