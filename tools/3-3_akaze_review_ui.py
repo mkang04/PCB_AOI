@@ -1,10 +1,13 @@
-"""정합 실패·리뷰 검토 GUI. 실행: python tools/akaze_review_ui.py
+"""정합 실패·리뷰 검토 GUI
 
+실행: python tools/3-3_akaze_review_ui.py
+python tools/3-3_akaze_review_ui.py --results outputs/akaze_inspection/registration_test
 휠=확대/축소, 드래그=이동. 판단과 메모는 선택 변경 시 자동 저장한다.
 원본 진단은 수정하지 않고 결과 폴더의 manual_reviews.csv에 저장한다.
 """
 
 import argparse
+import importlib
 import csv
 import json
 import sys
@@ -19,7 +22,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, 
     QLabel, QPushButton, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
     QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox)
 
-from make_warped import PROJECT_ROOT, imread_gray
+registration = importlib.import_module("3-3_akaze_registration")
+PROJECT_ROOT, imread_gray = registration.PROJECT_ROOT, registration.imread_gray
 
 
 REASONS = {
@@ -446,6 +450,8 @@ class ReviewWindow(QMainWindow):
                     if r.get('H') is not None:
                         aligned = cv2.warpPerspective(moving, np.asarray(r['H'], dtype=float),
                             (reference.shape[1], reference.shape[0]), borderValue=255)
+                        if r.get('local') and (r['folder'] / 'aligned.png').exists():
+                            aligned = imread_gray(r['folder'] / 'aligned.png')
                     self.cache = dict(moving=moving, reference=reference, aligned=aligned)
                 c = self.cache
                 if mode == "나란히":
@@ -505,7 +511,7 @@ class ReviewWindow(QMainWindow):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--results', type=Path, default=PROJECT_ROOT / 'outputs/akaze_failure_review_diagnose')
+    parser.add_argument('--results', type=Path, default=PROJECT_ROOT / 'outputs/akaze_inspection/registration')
     args = parser.parse_args()
     app = QApplication(sys.argv[:1])
     configure_font(app)

@@ -1,21 +1,13 @@
-"""AKAZE 유사변환의 매칭·왕복 검증 8개 조합을 비교한다.
+"""trainval.txt의 영상으로 AKAZE 8개 조합만 비교해 최우수 설정을 저장한다.
 
-전체 실행: python tools/akaze_similarity_compare.py --limit 0
-출력: outputs/akaze_similarity_compare.csv (조합별 한 행, UTF-8 BOM)
-
-기본 매칭은 기존 정방향 ratio test + 참조점 중복 제거다.
-cross_check는 양쪽 최근접 일치, bidirectional_ratio는 양쪽 ratio 통과를 요구한다.
-후자는 전자를 포함하므로 둘을 함께 켜도 매칭 결과는 같다.
-cycle은 별도 역방향 매칭으로 추정한 변환과의 최대 왕복 오차가 상한을 넘으면
-review로 분류한다. 일관되게 잘못된 두 변환은 통과할 수 있어 정답 보증이 아니다.
-전체 오차는 review를 포함하며 cycle은 정방향 변환을 보정하지 않는다.
-ok_under_3px(정확하게 통과한 수), ok_over_10px(크게 틀렸지만 통과한 수)를
-함께 비교해야 과도한 거절로 통과율만 낮춘 조합을 좋다고 판단하지 않는다.
-특징점은 이미지별 한 번 추출해 공유한다. 시간은 공통 추출 시간 + 각 조합의
-매칭·추정·품질 검사 시간이며 파일 I/O와 정답 평가는 제외한다.
+실행: python tools/3-1_akaze_best.py
+출력: outputs/akaze_inspection/comparison/{comparison.csv,best.json}
+저장한 best.json 또는 기존 comparison.csv를 3-3_akaze_registration.py에 전달한다.
 """
 
 import argparse
+import importlib
+import sys
 import csv
 import itertools
 import json
@@ -25,8 +17,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from akaze_register import estimate, evaluate, extract
-from make_warped import DEFAULT_DATA, PROJECT_ROOT, imread_gray
+warped_io = importlib.import_module("0-1_make_warped")
+sys.modules.setdefault("make_warped", warped_io)
+registration = importlib.import_module("1-1_akaze_register")
+estimate, evaluate, extract_features = registration.estimate, registration.evaluate, registration.extract
+DEFAULT_DATA, PROJECT_ROOT = warped_io.DEFAULT_DATA, warped_io.PROJECT_ROOT
+imread_gray, imwrite = warped_io.imread_gray, warped_io.imwrite
+ROOT = PROJECT_ROOT
 
 
 def select_matches(forward, reverse, ratio, cross_check, bidirectional):
@@ -138,27 +135,60 @@ def summarize(records):
     return stats
 
 
+def apply_white_policy(record, test_image):
+    white_pixels = int(np.count_nonzero(test_image >= 128))
+    record.update(alignment_status=record["status"], alignment_reason=record.get("reason"),
+                  white_percent=100 * white_pixels / test_image.size,
+                  white_forced_ok=white_pixels * 100 > 99.7 * test_image.size)
+    if record["white_forced_ok"]:
+        record.update(status="ok", reason="white_over_99_7_percent")
+
+
+def trainval_paths(paths, split_text):
+    ids = set()
+    for line in split_text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split()
+        if len(fields) != 2:
+            raise ValueError(f"잘못된 trainval.txt 행: {line}")
+        ids.add(Path(fields[0]).stem)
+    return [path for path in paths if path.stem in ids]
+
+
+def choose_best(rows):
+    return min(rows, key=lambda r: (r["ok_over_10px"], -r["ok_under_3px"], r["failed"],
+                                   sum(r[k] for k in ("cross_check", "bidirectional_ratio", "cycle_check"))))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
     parser.add_argument("--warped", type=Path, default=PROJECT_ROOT / "dataset/warped_persp0")
-    parser.add_argument("--out", type=Path, default=PROJECT_ROOT / "outputs/akaze_similarity_compare.csv")
-    parser.add_argument("--limit", type=int, default=30, help="0이면 전체")
+    parser.add_argument("--out", type=Path, default=PROJECT_ROOT / "outputs/akaze_inspection/comparison")
+    parser.add_argument("--limit", type=int, default=0, help="0 = all trainval images")
     parser.add_argument("--ids", nargs="+")
-    parser.add_argument("--reference", choices=["temp", "test"], default="temp")
+    parser.add_argument("--reference", choices=["temp"], default="temp")
     parser.add_argument("--nfeatures", type=int, default=3000)
-    parser.add_argument("--threshold", type=float, default=0.001)
-    parser.add_argument("--ratio", type=float, default=0.75)
-    parser.add_argument("--ransac", type=float, default=3.0)
-    parser.add_argument("--cycle-threshold", type=float, default=3.0,
-                        help="양쪽 9×9 격자의 최대 왕복 오차 상한(px)")
+    parser.add_argument("--threshold", type=float, default=.001)
+    parser.add_argument("--ratio", type=float, default=.75)
+    parser.add_argument("--ransac", type=float, default=3.)
+    parser.add_argument("--cycle-threshold", type=float, default=3.)
+    parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
-    if (args.limit < 0 or args.nfeatures < 4 or args.threshold <= 0
-            or not 0 < args.ratio < 1 or args.ransac <= 0 or args.cycle_threshold <= 0):
-        parser.error("옵션 범위를 확인하세요")
+    if args.self_check:
+        self_check()
+        return
+    if (args.limit < 0 or args.nfeatures < 4 or not 0 < args.ratio < 1
+            or any(not np.isfinite(v) or v <= 0 for v in (args.threshold, args.ransac, args.cycle_threshold))):
+        parser.error("Invalid comparison options")
     if args.out.exists():
-        parser.error("출력 파일이 이미 있습니다. --out으로 다른 CSV 경로를 지정하세요")
+        parser.error("Output folder exists; choose a new --out")
     paths = sorted((args.warped / "labels").glob("*.json"))
+    try:
+        paths = trainval_paths(paths, (args.data / "trainval.txt").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        parser.error(f"조합 비교용 trainval 목록을 읽지 못했습니다: {exc}")
     if args.ids:
         paths = [p for p in paths if p.stem in args.ids]
     if args.limit:
@@ -178,6 +208,7 @@ def main():
                 raise ValueError("지원하지 않는 정답 H 방향")
             moving = imread_gray(args.warped / "images" / label["out_image"])
             reference = imread_gray(args.data / label[f"src_{args.reference}"])
+            test_image = imread_gray(args.data / label["src_test"])
         except (OSError, ValueError, KeyError, cv2.error) as exc:
             for variant in variants:
                 results[variant].append(dict(status="failed", input_failed=True))
@@ -186,8 +217,8 @@ def main():
         start = time.perf_counter()
         try:
             cv2.setRNGSeed(0)
-            kp_m, desc_m = extract(moving, detector)
-            kp_r, desc_r = extract(reference, detector)
+            kp_m, desc_m = extract_features(moving, detector)
+            kp_r, desc_r = extract_features(reference, detector)
             features = kp_m, desc_m, kp_r, desc_r
             extraction_error = None
         except cv2.error as exc:
@@ -204,6 +235,7 @@ def main():
             except (ValueError, cv2.error) as exc:
                 record = dict(status="failed", error=str(exc))
             record["time_ms"] = feature_ms + (time.perf_counter() - start) * 1000
+            apply_white_policy(record, test_image)
             # 정답 평가는 시간 측정과 품질 판정 이후에 수행한다.
             if "matrix" in record:
                 error = evaluate(record.pop("matrix"), label, reference.shape)
@@ -217,18 +249,35 @@ def main():
                         if enabled) or "baseline"
         rows.append(dict(variant=name, cross_check=cross, bidirectional_ratio=bidirectional,
                          cycle_check=cycle, **summarize(results[variant]),
+                         data=str(args.data.resolve()), selection_split="trainval", comparison_ids="|".join(p.stem for p in paths),
                          model="similarity", reference=args.reference, warped=str(args.warped.resolve()),
                          nfeatures=args.nfeatures, threshold=args.threshold, ratio=args.ratio,
                          ransac=args.ransac, cycle_threshold_px=args.cycle_threshold,
                          opencv_version=cv2.__version__, numpy_version=np.__version__,
                          opencv_threads=cv2.getNumThreads(),
                          timing="shared_feature_extraction_plus_variant; IO_and_GT_excluded"))
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("w", newline="", encoding="utf-8-sig") as handle:
+    args.out.mkdir(parents=True)
+    comparison_out = args.out / "comparison.csv"
+    with comparison_out.open("x", newline="", encoding="utf-8-sig") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    print(f"비교 CSV 저장: {args.out}")
+    print(f"비교 CSV 저장: {comparison_out}")
+    best = choose_best(rows)
+    best["selection_rule"] = "min ok_over_10px, max ok_under_3px, min failed, min enabled options"
+    (args.out / "best.json").write_text(json.dumps(best, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Selected variant: {best['variant']} -> {args.out / 'best.json'}")
+
+
+def self_check():
+    paths = [Path("train.json"), Path("test.json")]
+    assert trainval_paths(paths, "group/train.jpg group/train.txt\n") == paths[:1]
+    assert trainval_paths(paths, "") == []
+    base = dict(ok_over_10px=0, ok_under_3px=10, failed=1,
+                cross_check=False, bidirectional_ratio=True, cycle_check=False)
+    for change in (dict(ok_over_10px=1), dict(ok_under_3px=9), dict(failed=2), dict(cross_check=True)):
+        assert choose_best([{**base, **change}, base]) is base
+    print("Trainval selection and variant ranking: OK")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """양방향 ratio AKAZE 유사변환의 실패 개선 설정 5개를 비교한다.
 
-python tools/akaze_failure_compare.py --limit 0
+python tools/3-2_akaze_failure_compare.py --limit 0
 각 설정을 전체 입력에 독립 적용한다. 실패 시 자동 재시도 파이프라인은 아니다.
 CSV의 failed_to_*는 기준 설정에서 실패한 동일 ID의 상태 변화다.
 기준은 양방향 ratio 0.75이며, 단방향 기본 매칭과 혼동하지 않는다.
@@ -10,6 +10,7 @@ PNG/개별 JSON은 저장하지 않으며 CSV에 분석용 ID 목록도 함께 �
 """
 
 import argparse
+import importlib
 import csv
 import json
 import platform
@@ -20,9 +21,10 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from akaze_register import evaluate, extract
-from akaze_similarity_compare import run_variant, summarize
-from make_warped import DEFAULT_DATA, PROJECT_ROOT, imread_gray
+comparison = importlib.import_module("3-1_akaze_best")
+evaluate, extract = comparison.evaluate, comparison.extract_features
+run_variant, summarize = comparison.run_variant, comparison.summarize
+DEFAULT_DATA, PROJECT_ROOT, imread_gray = comparison.DEFAULT_DATA, comparison.PROJECT_ROOT, comparison.imread_gray
 
 
 SETTINGS = [

@@ -77,7 +77,7 @@ def main():
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
     parser.add_argument("--aligned", type=Path, default=PROJECT_ROOT / "dataset/PCBData_aligned",
                         help="정합 판정 JSON/CSV가 있는 결과 폴더 (흰색 비율 입력과 별개)")
-    parser.add_argument("--percent", type=float, default=95.00,
+    parser.add_argument("--percent", type=float, default=99.7,
                         help="흰색 비율이 이 퍼센트를 초과하면 집계")
     parser.add_argument("--white-threshold", type=int, default=128,
                         help="이 밝기 이상을 흰색으로 분류")
