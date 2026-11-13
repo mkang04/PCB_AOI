@@ -1,6 +1,6 @@
 """PCBData 정합 결과 검토 도구 (PySide6).
 
-align_pcbdata.py가 만든 dataset/PCBData_aligned의 정합 결과를 눈으로 확인하고,
+2-2_align_pcbdata.py가 만든 dataset/PCBData_aligned의 정합 결과를 눈으로 확인하고,
 '검토 필요(review)' 항목을 직접 통과 또는 실패로 분류한다.
 
 화면
@@ -22,13 +22,13 @@ align_pcbdata.py가 만든 dataset/PCBData_aligned의 정합 결과를 눈으로
   정합 확인     : 위 설명대로 정합이 잘 됐는지 본다.
   특징점 · 매칭 : temp와 test의 AKAZE 특징점(파란 원)과, 짝지어진 특징점을 이은 선을 본다.
                   초록 = 내점(RANSAC이 맞다고 본 짝), 빨강 = 바깥점(버려진 짝). 왼쪽 test, 오른쪽 temp.
-                  특징점은 저장돼 있지 않아 align_pcbdata.py와 같은 설정으로 다시 계산한다.
-  결함 후보 확인: diff_candidates.py 결과(outputs/diff_candidates_pcbaligned_trainval, _test)를 본다.
+                  특징점은 저장돼 있지 않아 2-2_align_pcbdata.py와 같은 설정으로 다시 계산한다.
+  결함 후보 확인: 2-1_diff_candidates.py 결과(outputs/diff_candidates_pcbaligned_trainval, _test)를 본다.
                   무시한 배선 경계(edge_mask), 후보 마스크, 후보·정답 박스, TP/FP/FN을 보여준다.
 
 단축키: P = 통과, F = 실패, U = 되돌리기, ↑/↓ = 이전/다음 항목
 
-실행: python tools/align_review.py
+실행: python tools/2-3_align_review.py
 """
 
 import argparse
@@ -45,9 +45,17 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QDialog, QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
-from akaze_register import estimate, extract
-from align_pcbdata import create_akaze, find_matches, local_summary, refine_local
-from make_warped import PROJECT_ROOT, imread_gray, imwrite
+import importlib
+import sys
+
+# 도구 파일 이름 앞에 번호(예: 0-1_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_akaze_register = importlib.import_module("1-1_akaze_register")
+estimate, extract = _akaze_register.estimate, _akaze_register.extract
+_align_pcbdata = importlib.import_module("2-2_align_pcbdata")
+create_akaze, find_matches, local_summary, refine_local = _align_pcbdata.create_akaze, _align_pcbdata.find_matches, _align_pcbdata.local_summary, _align_pcbdata.refine_local
+_make_warped = importlib.import_module("0-1_make_warped")
+PROJECT_ROOT, imread_gray, imwrite = _make_warped.PROJECT_ROOT, _make_warped.imread_gray, _make_warped.imwrite
 
 DEFAULT_ALIGNED = PROJECT_ROOT / "dataset" / "PCBData_aligned"
 DEFAULT_CANDIDATES = [PROJECT_ROOT / "outputs" / f"diff_candidates_pcbaligned_{split}" for split in ("trainval", "test")]
@@ -128,7 +136,7 @@ def to_pixmap(image, width, height):
 
 
 def compute_matches(template, test, options):
-    """align_pcbdata.py와 같은 설정으로 특징점·매칭·내점을 다시 계산한다.
+    """2-2_align_pcbdata.py와 같은 설정으로 특징점·매칭·내점을 다시 계산한다.
 
     align_pcbdata.register_pcb()와 같은 순서(추출 → 매칭 → RANSAC 유사 변환)이지만,
     실패한 쌍도 그 단계까지의 특징점과 짝을 보여 주려고 예외 없이 끝까지 계산한다.
@@ -220,7 +228,7 @@ class Store:
         self.candidate_dirs = [Path(d) for d in candidate_dirs]
         paths = sorted(p for p in root.glob("*.json") if p.stem != "summary")
         if not paths:
-            raise SystemExit(f"정합 결과가 없습니다: {root}\n먼저 python tools/align_pcbdata.py --limit 0 을 실행하세요.")
+            raise SystemExit(f"정합 결과가 없습니다: {root}\n먼저 python tools/2-2_align_pcbdata.py --limit 0 을 실행하세요.")
         self.records = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in paths}
         # 매칭을 다시 계산할 때 정합 때와 같은 설정을 쓴다.
         summary = root / "summary.json"
@@ -247,7 +255,7 @@ class Store:
         path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def candidate(self, pid):
-        """diff_candidates.py 결과 폴더에서 이 쌍의 결과를 찾는다. 없으면 (None, None)."""
+        """2-1_diff_candidates.py 결과 폴더에서 이 쌍의 결과를 찾는다. 없으면 (None, None)."""
         if not hasattr(self, "_candidate_cache"):
             self._candidate_cache = {}
         if pid not in self._candidate_cache:
@@ -270,7 +278,7 @@ class Store:
         matrix = np.array(record["H"]) if use_transform else np.eye(3)
         aligned, valid = warp(test, matrix, template.shape)
         imwrite(self.root / record["id"] / "aligned_global.png", aligned)
-        # align_pcbdata.py와 같게 2단계 칸별 ECC 정합을 적용한다 (정합 때 설정을 따름).
+        # 2-2_align_pcbdata.py와 같게 2단계 칸별 ECC 정합을 적용한다 (정합 때 설정을 따름).
         grid = int(self.options.get("local_grid", 0) or 0)
         if grid:
             aligned, valid, shifts = refine_local(template, aligned, valid, grid,
@@ -614,7 +622,7 @@ class ReviewWindow(QMainWindow):
             for key, title in (("over_orig", "후보 마스크"), ("over_aligned", "맞은 후보 · 헛후보 · 정답")):
                 self.panels[key].show_image(None, f"{title} (결과 없음)")
             self.info.setHtml(f"<h3>{pid}</h3><p>결함 후보 결과가 없습니다. 먼저 실행하세요:<br>"
-                              "python tools/diff_candidates.py --split trainval --source aligned "
+                              "python tools/2-1_diff_candidates.py --split trainval --source aligned "
                               "--aligned dataset/PCBData_aligned --out outputs/diff_candidates_pcbaligned_trainval<br>"
                               "(test도 같은 방식)</p>")
             return
@@ -707,9 +715,9 @@ class ReviewWindow(QMainWindow):
 
 def main():
     parser = argparse.ArgumentParser(description="PCBData 정합 결과 검토 도구")
-    parser.add_argument("--aligned", type=Path, default=DEFAULT_ALIGNED, help="align_pcbdata.py 결과 폴더")
+    parser.add_argument("--aligned", type=Path, default=DEFAULT_ALIGNED, help="2-2_align_pcbdata.py 결과 폴더")
     parser.add_argument("--candidates", type=Path, nargs="*", default=DEFAULT_CANDIDATES,
-                        help="diff_candidates.py 결과 폴더들 (앞에서부터 찾음)")
+                        help="2-1_diff_candidates.py 결과 폴더들 (앞에서부터 찾음)")
     args = parser.parse_args()
     app = QApplication(sys.argv)
     window = ReviewWindow(Store(args.aligned, args.candidates))

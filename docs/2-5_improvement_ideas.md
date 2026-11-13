@@ -2,7 +2,7 @@
 
 - 작성일: 2026-11-11
 - 상태: **아이디어 정리만 했고, 아직 시험하거나 적용하지 않았다.**
-- 기준 결과: [test500_final_evaluation.md 9장](test500_final_evaluation.md#9-최종-결과-정합-통과-쌍-기준)
+- 기준 결과: [2-4_test500_final_evaluation.md 9장](2-4_test500_final_evaluation.md#9-최종-결과-정합-통과-쌍-기준)
   - 정합 통과 478쌍 기준 **Recall 95.00%, Precision 91.57%, F1 0.9325**
   - 처리 과정: 1단계 AKAZE 위치 제한 매칭 + 유사 변환 → 2단계 칸별 ECC 4×4 → 차영상 → 이진화(127) → 3×3 열림 → 배선 경계 1px 무시 → 연결 요소 BBox(최소 20px, 8px 넓힘) → IoU ≥ 0.3 평가
 
@@ -17,7 +17,7 @@
 | 평가에서 빠진 쌍 | 22쌍 (정답 122개) | 정합 검토 필요 18쌍, 실패 4쌍. 그중 15쌍이 그룹 13000 |
 
 알려진 원인
-- **그룹 12300의 FP**: 평행선 묶음에서 test 배선이 템플릿보다 선마다 다르게 2~5px 밀려 있고, 1~2px 더 굵다. 2단계 칸별 ECC로 593개에서 138개로 줄었지만, 한 칸(160×160px) 안에서도 선마다 밀린 정도가 달라 남아 있다. ([test500_final_evaluation.md 5-4, 8-4](test500_final_evaluation.md))
+- **그룹 12300의 FP**: 평행선 묶음에서 test 배선이 템플릿보다 선마다 다르게 2~5px 밀려 있고, 1~2px 더 굵다. 2단계 칸별 ECC로 593개에서 138개로 줄었지만, 한 칸(160×160px) 안에서도 선마다 밀린 정도가 달라 남아 있다. ([2-4_test500_final_evaluation.md 5-4, 8-4](2-4_test500_final_evaluation.md))
 - **open·mousebite의 FN**: 배선 테두리에서 구리가 빠지는 결함이라, 배선 경계 1px 무시와 열림 연산에 지워지기 쉬운 것으로 보인다(미확인).
 - **빠진 22쌍**: 특징점이 부족하거나 짝이 틀려서 AKAZE 정합이 통과하지 못했다.
 
@@ -96,7 +96,7 @@
 ## 5. 시험할 때 지킬 것
 
 1. **설정은 trainval 1000쌍에서만 고른다.** test 500쌍은 최종 평가에 한 번만 쓴다.
-2. **결함 종류별 Recall을 함께 본다.** 전체 Recall이 같아도 특정 종류(특히 open, mousebite, spur)가 떨어지면 결함을 지우는 부작용이다. ([local_alignment_trainval.md](local_alignment_trainval.md)에서 Optical flow 창 31px이 이런 경우였다)
+2. **결함 종류별 Recall을 함께 본다.** 전체 Recall이 같아도 특정 종류(특히 open, mousebite, spur)가 떨어지면 결함을 지우는 부작용이다. ([2-3_local_alignment_trainval.md](2-3_local_alignment_trainval.md)에서 Optical flow 창 31px이 이런 경우였다)
 3. **그룹 12300은 trainval에 없다.** FP의 절반을 차지하는 그룹이라 trainval에서는 B1, A1, A4의 효과가 작게 보일 수 있다. trainval로는 부작용(Recall 하락)을 확인하고, 12300 효과는 test에서 참고로만 본다.
-4. **정합 단계를 바꾸면** `align_pcbdata.py` 재실행 → `diff_candidates.py` 재실행 순서로 다시 평가한다. `align_pcbdata.py`를 다시 돌리면 `align_review.py`에서 한 수동 분류가 지워지므로 먼저 확인한다.
-5. 시험 방식은 [local_alignment_trainval.md](local_alignment_trainval.md)처럼 파일을 바꾸지 않고 메모리에서 비교한 뒤, 고른 방법만 도구에 넣는다.
+4. **정합 단계를 바꾸면** `2-2_align_pcbdata.py` 재실행 → `2-1_diff_candidates.py` 재실행 순서로 다시 평가한다. `2-2_align_pcbdata.py`를 다시 돌리면 `2-3_align_review.py`에서 한 수동 분류가 지워지므로 먼저 확인한다.
+5. 시험 방식은 [2-3_local_alignment_trainval.md](2-3_local_alignment_trainval.md)처럼 파일을 바꾸지 않고 메모리에서 비교한 뒤, 고른 방법만 도구에 넣는다.

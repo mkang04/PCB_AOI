@@ -3,7 +3,7 @@
 - 작성일: 2026-11-10
 - 대상: `dataset/warped_persp0` 1500쌍 (원근 성분 없이 회전·같은 비율 크기·이동만 준 데이터)
 - 변환 모델: 유사 변환 (`--model similarity`, 두 방법 모두 원근 없는 조건에서 가장 좋았던 모델)
-- 자세한 결과: [orb_register_results.md 3장](orb_register_results.md#3-권장-모델유사-변환-원근-없음-성능-요약), [akaze_register_results.md 3-6절](akaze_register_results.md#3-6-권장-모델유사-변환-원근-없음-성능-요약)
+- 자세한 결과: [1-1_orb_register_results.md 3장](1-1_orb_register_results.md#3-권장-모델유사-변환-원근-없음-성능-요약), [1-2_akaze_register_results.md 3-6절](1-2_akaze_register_results.md#3-6-권장-모델유사-변환-원근-없음-성능-요약)
 
 ## 1. 결과
 
@@ -40,7 +40,7 @@
 
 | 항목 | ORB | AKAZE |
 |---|---|---|
-| 스크립트 | `tools/orb_model_register.py` | `tools/akaze_register.py` |
+| 스크립트 | `tools/1-2_orb_model_register.py` | `tools/1-1_akaze_register.py` |
 | 검출기 설정 | `nfeatures=3000`, `fastThreshold=10` | `threshold=0.001`, `max_points=3000` |
 | 정합·평가 절차 | 같음 (비율 검사 0.75, RANSAC 3px, 같은 판정 기준) | 같음 |
 | 기준 영상 | temp (정상 템플릿) | temp (정상 템플릿) |

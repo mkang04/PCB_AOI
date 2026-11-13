@@ -3,7 +3,7 @@
 - 평가일: 2026-11-11
 - 대상: DeepPCB `test.txt` 500쌍, 정답 결함 3140개
 - 입력: `dataset/PCBData_aligned` 최신 정합 결과 (위치 제한 매칭 + 흰 바탕 99.7% 정합 생략)
-- 명령: `python tools/diff_candidates.py --split test --source aligned --aligned dataset/PCBData_aligned --out outputs/diff_candidates_pcbaligned_test`
+- 명령: `python tools/2-1_diff_candidates.py --split test --source aligned --aligned dataset/PCBData_aligned --out outputs/diff_candidates_pcbaligned_test`
 - 결과 폴더: `outputs/diff_candidates_pcbaligned_test/` (전체 요약은 `summary.json`)
 
 > **최종 결과 (2026-11-11): [9장](#9-최종-결과-정합-통과-쌍-기준)**
@@ -172,7 +172,7 @@ FP가 가장 많은 12300224(FP 86개)를 확인하면, 헛후보는 거의 모�
 
 **③ 확인 방법**
 
-`python tools/align_review.py` 실행 후 보기 = "결함 후보 확인", 정합 판정 = "전체", ID 검색 = `12300`, 정렬 = "헛후보(FP) 많은 순".
+`python tools/2-3_align_review.py` 실행 후 보기 = "결함 후보 확인", 정합 판정 = "전체", ID 검색 = `12300`, 정렬 = "헛후보(FP) 많은 순".
 겹쳐 보기에서 평행선을 따라 자홍·초록 띠가 보이고, 박스 그림에서 헛후보(자홍 박스)가 같은 자리에 몰려 있는 것을 볼 수 있다. 그림을 더블클릭하면 확대해서 볼 수 있다.
 
 **④ 해결 방향 (아직 적용하지 않음)**
@@ -210,7 +210,7 @@ FP가 가장 많은 12300224(FP 86개)를 확인하면, 헛후보는 거의 모�
 | `outputs/diff_candidates_pcbaligned_test/<ID>/overlay.png` | 후보 박스(빨강 = 구리 남음, 파랑 = 구리 빠짐)와 정답 박스(초록 = 찾음, 노랑 = 놓침) |
 | `outputs/diff_candidates_pcbaligned_test/<ID>/mask.png`, `diff.png`, `edge_mask.png` | 후보 마스크, 차영상, 무시한 배선 경계 |
 
-관련 문서: [guided_matching_results.md](guided_matching_results.md) (위치 제한 매칭), [local_alignment_trainval.md](local_alignment_trainval.md) (2단계 부분 정합 trainval 시험)
+관련 문서: [2-2_guided_matching_results.md](2-2_guided_matching_results.md) (위치 제한 매칭), [2-3_local_alignment_trainval.md](2-3_local_alignment_trainval.md) (2단계 부분 정합 trainval 시험)
 
 ---
 
@@ -228,9 +228,9 @@ FP가 가장 많은 12300224(FP 86개)를 확인하면, 헛후보는 거의 모�
           ─▶ aligned.png ─▶ 결함 후보 추출 (설정 변경 없음)
 ```
 
-- 방법 선택: trainval 1000쌍에서 4가지 방법을 비교해 골랐다([local_alignment_trainval.md](local_alignment_trainval.md)).
+- 방법 선택: trainval 1000쌍에서 4가지 방법을 비교해 골랐다([2-3_local_alignment_trainval.md](2-3_local_alignment_trainval.md)).
   어떤 결함 종류의 Recall도 낮추지 않은 방법은 칸별 ECC 4×4와 8×8 두 가지였고, 그중 **4×4가 F1이 조금 더 높고 더 빠르다**(쌍당 26ms).
-- 적용: `tools/align_pcbdata.py --local-grid 4` (기본값). 1500쌍 중 1493쌍에서 하나 이상의 칸이 움직였다.
+- 적용: `tools/2-2_align_pcbdata.py --local-grid 4` (기본값). 1500쌍 중 1493쌍에서 하나 이상의 칸이 움직였다.
 - 칸별 최대 이동량(쌍마다 가장 많이 움직인 칸): 중앙값 2.12px, 상위 5% 4.64px, 최대 5.00px(상한). 그룹 12300은 중앙값 2.61px.
 - 결함 후보 추출 설정은 그대로다(차이 기준 127, 3×3 열림, 배선 경계 1px 무시, 최소 면적 20px, 박스 8px 넓힘, IoU ≥ 0.3).
 - trainval 재평가 결과(Recall 94.70%, Precision 91.94%, FP 571)가 시험 때와 정확히 같음을 확인했다.
@@ -379,5 +379,5 @@ FP가 가장 많은 12300224(FP 86개)를 확인하면, 헛후보는 거의 모�
 ### 9-5. 이 기준을 쓸 때 주의할 점
 
 - **정합 통과 쌍만 평가하면 수치가 조금 좋아진다** (500쌍 전체 대비 Recall +0.10%p, Precision +0.52%p). 보고할 때는 "정합 통과 478쌍 기준"임을 함께 밝힌다.
-- **정합 검토 필요 18쌍은 아직 사람이 분류하지 않았다.** `tools/align_review.py`에서 통과로 분류한 쌍이 생기면 평가 대상이 늘어나므로 다시 계산해야 한다.
+- **정합 검토 필요 18쌍은 아직 사람이 분류하지 않았다.** `tools/2-3_align_review.py`에서 통과로 분류한 쌍이 생기면 평가 대상이 늘어나므로 다시 계산해야 한다.
 - **제외한 쌍이 그룹 13000에 몰려 있다**(18쌍 중 15쌍 제외). 이 그룹은 정합 자체가 어려운 영상이라, 결함 검출 성능만으로는 이 그룹의 특성이 드러나지 않는다.

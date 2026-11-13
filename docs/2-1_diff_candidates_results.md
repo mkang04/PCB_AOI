@@ -1,8 +1,8 @@
 # 차영상 기반 결함 후보 추출 결과와 지표 설명
 
 - 실행일: 2026-11-10
-- 스크립트: `tools/diff_candidates.py`
-- 최종 평가 명령: `python tools/diff_candidates.py` (기본값: test 500쌍, 정합 결과 사용)
+- 스크립트: `tools/2-1_diff_candidates.py`
+- 최종 평가 명령: `python tools/2-1_diff_candidates.py` (기본값: test 500쌍, 정합 결과 사용)
 - 결과 폴더: `outputs/diff_candidates_test/` (전체 요약은 `summary.json`)
 
 ---
@@ -70,7 +70,7 @@ IoU = 두 박스가 겹친 넓이 ÷ 두 박스를 합친 전체 넓이
 | 0 | 전혀 겹치지 않는다 |
 
 **IoU ≥ 0.3** 이면 "같은 결함을 가리킨다"고 본다. 후보 하나는 정답 하나와만 짝지을 수 있다(1:1).
-짝짓기는 IoU가 큰 쌍부터 차례로 한다. 방식은 `label_quiz.py`의 채점 방식과 같지만, 결함 **종류는 비교하지 않는다**.
+짝짓기는 IoU가 큰 쌍부터 차례로 한다. 방식은 `0-2_label_quiz.py`의 채점 방식과 같지만, 결함 **종류는 비교하지 않는다**.
 
 ### 3-2. TP / FP / FN — 결과를 세는 세 가지 칸
 

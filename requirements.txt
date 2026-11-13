@@ -11,7 +11,7 @@ ultralytics>=8.3
 
 # Image processing
 opencv-python>=4.8
-# tools/akaze_register.py uses cv2.xfeatures2d (OpenCV 5.0+), keep same version as opencv-python
+# tools/1-1_akaze_register.py uses cv2.xfeatures2d (OpenCV 5.0+), keep same version as opencv-python
 opencv-contrib-python>=5.0
 pillow>=10.0
 
@@ -26,7 +26,7 @@ tqdm>=4.66
 matplotlib>=3.8
 seaborn>=0.13
 
-# Desktop app (tools/label_quiz.py)
+# Desktop app (tools/0-2_label_quiz.py)
 PySide6>=6.6
 
 # Jupyter notebook

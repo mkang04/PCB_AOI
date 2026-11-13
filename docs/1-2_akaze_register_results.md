@@ -2,9 +2,9 @@
 
 - 실행일: 2026-11-10
 - 대상: `dataset/warped`의 틀어진 영상 1500쌍 전체
-- 명령: `python tools/akaze_register.py --limit 0 --save-preview 10`
+- 명령: `python tools/1-1_akaze_register.py --limit 0 --save-preview 10`
 - 결과 폴더: `outputs/akaze/` (전체 요약은 `outputs/akaze/summary.json`)
-- 비교 대상: [orb_register_results.md](orb_register_results.md) (ORB, 같은 1500쌍, 같은 절차)
+- 비교 대상: [1-1_orb_register_results.md](1-1_orb_register_results.md) (ORB, 같은 1500쌍, 같은 절차)
 - 1~2장은 기본 설정(호모그래피) 결과다. 변환 모델(호모그래피·어파인·유사 변환)과 원근 유무에 따른 비교는 [3장](#3-변환-모델-비교-호모그래피--어파인--유사-변환)에 있다.
 
 ---
@@ -90,12 +90,12 @@
 > 틀어진 PCB 사진을 정상 템플릿 사진과 **같은 위치로 맞춘다(정합)**.
 > 그리고 정답 변환과 비교해서 **얼마나 잘 맞췄는지 점수를 매긴다**.
 
-`akaze_register.py`는 팀원이 만든 `orb_register.py`를 그대로 복사하고 **특징점 검출기만 AKAZE로 바꾼** 코드다.
+`1-1_akaze_register.py`는 팀원이 만든 `orb_register.py`(이후 삭제됨)를 그대로 복사하고 **특징점 검출기만 AKAZE로 바꾼** 코드다.
 그래서 ORB와 AKAZE의 성능 차이는 **검출기 차이에서만** 나온다.
 
 ### ORB 코드와 달라진 부분
 
-| 항목 | orb_register.py | akaze_register.py |
+| 항목 | orb_register.py (이후 삭제됨) | 1-1_akaze_register.py |
 |---|---|---|
 | 검출기 | `cv2.ORB_create(nfeatures=3000, fastThreshold=10)` | `cv2.xfeatures2d.AKAZE_create(threshold=0.001, max_points=3000)` |
 | 옵션 | `--nfeatures` | `--nfeatures` + `--threshold` + `--model` (새로 추가) |
@@ -257,8 +257,8 @@ DeepPCB 영상은 라인 스캔 CCD로 찍었다(DeepPCB README: *"obtained from
 
 | 데이터 | 생성 명령 | 원근 성분 |
 |---|---|---|
-| `dataset/warped` (팀 합의값, spec_version 1) | `make_warped.py` 기본값 | 네 모서리를 각각 최대 ±8px 흔듦 |
-| `dataset/warped_persp0` (비교용) | `make_warped.py --max-persp 0 --out dataset/warped_persp0` | 없음 |
+| `dataset/warped` (팀 합의값, spec_version 1) | `0-1_make_warped.py` 기본값 | 네 모서리를 각각 최대 ±8px 흔듦 |
+| `dataset/warped_persp0` (비교용) | `0-1_make_warped.py --max-persp 0 --out dataset/warped_persp0` | 없음 |
 
 - 시드가 쌍 ID로 정해지므로, 두 데이터의 **회전·크기·이동 값은 같다**. 원근 성분만 다르다.
 - `warped` 정답 H를 원근 없는 변환으로 가장 잘 근사해도 오차가 남는다. 어파인은 중앙값 1.35px(최대 3.97px), 유사 변환은 중앙값 2.32px(최대 4.93px)이다.
@@ -325,7 +325,7 @@ AKAZE, 1500쌍, 기준 영상 temp, 다른 설정은 모두 기본값이다.
 
 ### 3-6. 권장 모델(유사 변환, 원근 없음) 성능 요약
 
-- 명령: `python tools/akaze_register.py --limit 0 --save-preview 10 --model similarity --warped dataset/warped_persp0 --out outputs/akaze_persp0_similarity`
+- 명령: `python tools/1-1_akaze_register.py --limit 0 --save-preview 10 --model similarity --warped dataset/warped_persp0 --out outputs/akaze_persp0_similarity`
 - 판정 결과(ok 1285 / review 151 / failed 64)는 3-3의 실행과 똑같이 다시 나왔다. 같은 입력이면 같은 결과가 나온다.
 
 | 지표 | 값 | 계산 방법 |

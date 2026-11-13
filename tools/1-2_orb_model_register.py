@@ -1,8 +1,8 @@
 """틀어진 PCB의 ORB 특징점 추출·정합 및 정답 변환 기반 평가.
 
-akaze_register.py의 구조와 정합·평가 절차를 유지하고 특징점 검출기를 ORB로 바꿨다.
-실행: python tools/orb_model_register.py --limit 30
-전체: python tools/orb_model_register.py --limit 0 --save-preview 10
+1-1_akaze_register.py의 구조와 정합·평가 절차를 유지하고 특징점 검출기를 ORB로 바꿨다.
+실행: python tools/1-2_orb_model_register.py --limit 30
+전체: python tools/1-2_orb_model_register.py --limit 0 --save-preview 10
 """
 
 import argparse
@@ -13,7 +13,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from make_warped import DEFAULT_DATA, PROJECT_ROOT, imread_gray, imwrite
+import importlib
+import sys
+
+# 도구 파일 이름 앞에 번호(예: 0-1_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_make_warped = importlib.import_module("0-1_make_warped")
+DEFAULT_DATA, PROJECT_ROOT, imread_gray, imwrite = (_make_warped.DEFAULT_DATA, _make_warped.PROJECT_ROOT,
+                                                    _make_warped.imread_gray, _make_warped.imwrite)
 
 
 def extract(image, detector):

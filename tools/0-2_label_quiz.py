@@ -14,8 +14,8 @@ DeepPCB 불량 찾기 연습 도구 (Label Quiz)
 
 실행 (Anaconda Prompt, 프로젝트 폴더에서):
   conda activate pcb_aoi
-  python tools/label_quiz.py
-  python tools/label_quiz.py --seed 7     # 문제 순서 고정
+  python tools/0-2_label_quiz.py
+  python tools/0-2_label_quiz.py --seed 7     # 문제 순서 고정
 종료: 창 닫기
 """
 

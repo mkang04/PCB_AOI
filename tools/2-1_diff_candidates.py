@@ -1,6 +1,6 @@
 """차영상 기반 결함 후보 추출과 Recall/Precision 평가 (PNG + JSON 저장).
 
-label_quiz.py의 차영상 방식(cv2.absdiff(템플릿, 테스트))과 데이터·정답 읽기 함수를 그대로 쓴다.
+0-2_label_quiz.py의 차영상 방식(cv2.absdiff(템플릿, 테스트))과 데이터·정답 읽기 함수를 그대로 쓴다.
 
 처리 순서
   1. absdiff   : |템플릿 - 검사 영상|
@@ -30,8 +30,8 @@ label_quiz.py의 차영상 방식(cv2.absdiff(템플릿, 테스트))과 데이�
 (original, aligned 두 입력 모두 8px부터 F1이 거의 오르지 않았다.)
 파라미터는 trainval에서 정하고, test 500쌍은 최종 평가에만 쓴다.
 
-실행: python tools/diff_candidates.py              (test 500쌍 평가)
-조정: python tools/diff_candidates.py --split trainval
+실행: python tools/2-1_diff_candidates.py              (test 500쌍 평가)
+조정: python tools/2-1_diff_candidates.py --split trainval
 """
 
 import argparse
@@ -41,8 +41,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from label_quiz import CLASSES, DEFAULT_DATA, PROJECT_ROOT, SPLITS, imread_gray, iou, load_gt, load_pairs
-from make_warped import imwrite
+import importlib
+import sys
+
+# 도구 파일 이름 앞에 번호(예: 0-1_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_label_quiz = importlib.import_module("0-2_label_quiz")
+CLASSES, DEFAULT_DATA, PROJECT_ROOT, SPLITS, imread_gray, iou, load_gt, load_pairs = _label_quiz.CLASSES, _label_quiz.DEFAULT_DATA, _label_quiz.PROJECT_ROOT, _label_quiz.SPLITS, _label_quiz.imread_gray, _label_quiz.iou, _label_quiz.load_gt, _label_quiz.load_pairs
+_make_warped = importlib.import_module("0-1_make_warped")
+imwrite = _make_warped.imwrite
 
 DEFAULT_ALIGNED = PROJECT_ROOT / "outputs" / "akaze_persp0_similarity"
 CLASS_NAMES = {c["id"]: c["name"] for c in CLASSES}
@@ -204,7 +211,7 @@ def main():
                 reg_json = args.aligned / f"{pid}.json"
                 reg = json.loads(reg_json.read_text(encoding="utf-8")) if reg_json.exists() else {}
                 record["registration_status"] = reg.get("status", "missing")
-                # 정합 실패로 aligned.png가 없는 쌍만 건너뛴다. (align_pcbdata.py는 실패해도 원본 test를 저장함)
+                # 정합 실패로 aligned.png가 없는 쌍만 건너뛴다. (2-2_align_pcbdata.py는 실패해도 원본 test를 저장함)
                 if not (args.aligned / pid / "aligned.png").exists():
                     raise ValueError("정합 결과가 없습니다 (정합 실패)")
                 image = imread_gray(args.aligned / pid / "aligned.png")
