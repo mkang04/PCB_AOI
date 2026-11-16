@@ -1,4 +1,4 @@
-"""실행 명령은 python tools/check_streamlit_dashboard.py 이다."""
+"""실행 명령은 python tools/5-1_check_streamlit_dashboard.py 이다."""
 
 import json
 import importlib

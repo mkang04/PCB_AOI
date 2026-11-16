@@ -1,6 +1,6 @@
 """양방향 ratio AKAZE 유사변환의 실패 개선 설정 5개를 비교한다.
 
-python tools/3-2_akaze_failure_compare.py --limit 0
+python tools/3-1_akaze_failure_compare.py --limit 0
 각 설정을 전체 입력에 독립 적용한다. 실패 시 자동 재시도 파이프라인은 아니다.
 CSV의 failed_to_*는 기준 설정에서 실패한 동일 ID의 상태 변화다.
 기준은 양방향 ratio 0.75이며, 단방향 기본 매칭과 혼동하지 않는다.

@@ -1,6 +1,6 @@
 """trainval.txt의 영상으로 AKAZE 8개 조합만 비교해 최우수 설정을 저장한다.
 
-실행: python tools/3-1_akaze_best.py
+실행: python tools/3-0_akaze_best.py
 출력: outputs/akaze_inspection/comparison/{comparison.csv,best.json}
 저장한 best.json 또는 기존 comparison.csv를 3-3_akaze_registration.py에 전달한다.
 """

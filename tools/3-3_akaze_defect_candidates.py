@@ -1,28 +1,38 @@
 """저장된 정합 결과에서 결함 후보를 추출하고 Precision·Recall·F1을 평가한다.
 
-실행 순서 (프로젝트 루트에서, 정합 결과가 준비된 뒤 실행)
+모든 명령어는 프로젝트 최상위 PCB_AOI 폴더의 (pcb) 환경에서 실행한다.
+best.json과 기본 분류기 outputs/akaze_inspection/classifier/model.yml이 필요하다.
 
-1. 학습용 trainval 후보 추출 (분류기 학습 전이므로 --no-classifier 지정)
-python tools/3-3_akaze_defect_candidates.py --split trainval --no-classifier
+■ 기본 실행 (전체 이미지, 정합 결과와 분류기 모델이 준비된 경우)
+python tools/3-3_akaze_defect_candidates.py
 
-2. 후보 BBox별 분류기 학습 (최초 한 번, 학습 데이터·추출 설정을 바꾸면 재학습)
-python tools/3-3-2_akaze_roi_classifier.py --candidates 저장된_trainval_실행폴더
-
-3. 학습한 기본 모델로 test 후보 추출·종류 예측·평가 (background BBox 제외)
+■ test 데이터만 실행하는 순서 (분류기 모델이 준비된 경우)
+1. test 정합
+python tools/3-2_akaze_registration.py --split test
+2. 최신 test 정합 검토 후 판정을 저장하고 GUI 닫기
+python tools/3-2-1_akaze_review_ui.py --split test
+3. 최신 완료 test 정합에서 후보 추출·종류 예측·평가
 python tools/3-3_akaze_defect_candidates.py --split test
-
-4. GUI에서 BBox와 예측 종류 확인
+4. 최신 완료 test 결함 결과 확인
 python tools/3-3-1_akaze_defect_review_ui.py --split test
 
-분류 없이 test 결함 후보만 추출·평가하려면
+■ 분류기 모델이 없을 때 최초 학습
+python tools/3-2_akaze_registration.py
+python tools/3-3_akaze_defect_candidates.py --split trainval --no-classifier
+추출 완료 시 출력된 defects_trainval_날짜시간 폴더를 --candidates에 지정한다.
+아래 경로의 날짜·시간은 실제 저장된 값으로 바꾸어 실행한다.
+python tools/3-3-2_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval_20261116_143000_123456
+학습이 끝나면 위 test 실행 순서로 진행한다. 학습 데이터·추출 설정을 바꾸면 재학습한다.
+기존 모델로 재학습할 때는 --out으로 새 모델 경로를 지정하고, 추출에 --classifier로 연결한다.
+
+■ 분류 없이 test 후보 추출·위치 평가
 python tools/3-3_akaze_defect_candidates.py --split test --no-classifier
 
-매번 출력 경로에 한국 시각 YYYYMMDD_HHMMSS_ffffff를 붙여 새 폴더를 만든다.
---aligned 생략 시 해당 split에서 가장 최근에 완료된 정합 결과를 사용한다.
-기본 모델: outputs/akaze_inspection/classifier/model.yml (--classifier 생략 시 자동 사용).
-모델이 없으면 먼저 1~2번을 실행한다. 이미 학습했다면 3번부터 실행한다.
-모델 경로를 변경한 경우 3번에 --classifier 변경한/모델.yml을 추가한다.
-출력: outputs/akaze_inspection/defects_YYYYMMDD_HHMMSS_ffffff/ (test는 defects_test_...)
+■ 파일 저장 없이 코드 자체 검증
+python tools/3-3_akaze_defect_candidates.py --self-check
+
+--out을 지정하면 그 경로를 접두사로 사용해 날짜·시간을 붙인다.
+--aligned 생략 시 해당 분할의 최신 완료 정합을 자동 선택한다. 특정 실행은 실제 정합 폴더를 지정한다.
 흰색 강제 OK 영상도 처리한다. 원래 정합이 불량하면 원본 test와 temp를 비교한다.
 마스크 처리: 3×3 열림 → 템플릿 배선 경계 1px 제거 → 3×3 열림.
 최종 평가: --split test (각 정합 기록의 데이터 폴더에 있는 test.txt 기준).
