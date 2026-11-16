@@ -19,11 +19,11 @@ description: PCB AOI 검사 GUI(PySide6 또는 Streamlit)를 만들거나 수정
 ### 1.1 검사 알고리즘
 
 - 검사 알고리즘은 3-x 파이프라인으로 확정되었다(`docs/4-1_pipeline_comparison_2x_vs_3x.md` 4장).
-  실행 순서는 `3-1_akaze_best.py` → `3-3_akaze_registration.py` → `3-4_akaze_defect_candidates.py`이다.
+  실행 순서는 `3-0_akaze_best.py` → `3-2_akaze_registration.py` → `3-3_akaze_defect_candidates.py`이다.
 - GUI는 알고리즘을 새로 만들지 않는다. 3-x 함수를 호출하고 결과를 화면에 보여주기만 한다.
 - 알고리즘 코드를 GUI 파일에 복사하지 않는다. 한쪽만 고쳐지는 문제를 막기 위해서다.
 - 설정값(`--diff-threshold`, `--min-area` 등)을 GUI 코드에 숫자로 직접 쓰지 않는다.
-  3-4 스크립트의 기본값을 가져다 쓴다. 개선 과제가 남아 있어 값이 바뀔 수 있다.
+  3-3 스크립트(`build_parser()`)의 기본값을 가져다 쓴다. 개선 과제가 남아 있어 값이 바뀔 수 있다.
 
 ### 1.2 색상
 
@@ -119,6 +119,13 @@ description: PCB AOI 검사 GUI(PySide6 또는 Streamlit)를 만들거나 수정
 - 바깥 여백과 영역 사이 간격은 16px(기준 크기 기준)이다. 패널 안쪽 여백은 12px이다.
 - 패널 모서리는 둥글게(반경 8px), 테두리는 `border` 색 1px이다.
 
+저장 결과 대시보드(PySide6, 2026-11-16 결정):
+- 기준·검사 이미지는 ID 하나로 함께 정해지므로 [기준 이미지]·[검사 이미지] 버튼 대신
+  `검사 이미지` 선택 칸(ID · 정합 상태)과 [◀][▶]를 둔다. [정답 표시] 체크도 툴바에 둔다.
+- 툴바 오른쪽에 보기 전환 [검사 보기]/[정합 비교]를 둔다. [정합 비교]를 누르면 4분할 영역(폭 78%)이
+  `akaze_failure_compare.csv` 비교 표로 바뀐다. 헤더·결과 패널·로그는 그대로 둔다.
+  `best.json`과 같은 설정 행은 `accent_soft` 바탕, 굵게, `(채택)` 표시로 강조한다.
+
 ### 1.6 4분할 이미지 칸
 
 순서는 확정되었다. 왼쪽 위에서 오른쪽 아래로 입력 → 처리 → 결과 순으로 읽힌다.
@@ -131,7 +138,7 @@ description: PCB AOI 검사 GUI(PySide6 또는 Streamlit)를 만들거나 수정
 | 오른쪽 아래 | 결과 (BBox) | 검사 이미지 위에 GUI가 BBox와 종류를 직접 그린 것 | 추출 `candidates.json` |
 
 결과 칸 그리기 규칙:
-- 3-4가 저장한 `overlay.png`는 쓰지 않는다. 색·두께를 이 문서 규칙대로 맞추기 위해서다.
+- 3-3이 저장한 `overlay.png`는 쓰지 않는다. 색·두께를 이 문서 규칙대로 맞추기 위해서다.
 - 바탕 이미지: `candidates.json`의 `inspection_image_path`.
   보통 정합 `aligned.png`이고, 흰 바탕 강제 OK이면서 정합이 불량한 경우는 원본 test 이미지다.
 - 후보 위치: `candidates`의 각 `bbox` = `[x1, y1, x2, y2]`(이미지 픽셀 좌표, x2·y2는 끝 픽셀의 바로 다음).
@@ -157,6 +164,8 @@ GUI는 아래 네 가지 상태 중 하나이다. 상태 문구는 두 GUI에서
 
 정합 결과 배지 문구는 "정합 양호", "검토 필요", "정합 실패"를 쓴다.
 흰 바탕 강제 OK 영상은 "정합 양호 (흰 바탕)"으로 표시한다.
+수동 판정(`manual_reviews.csv`)이 있으면 그 값을 따른다. "정합 양호"는 "정합 양호", "정합 불량"은 "정합 실패"로
+표시하고, 배지 옆에 `text_sub` 색으로 "수동 판정"을 붙인다.
 
 오류 상태의 안내 문구:
 
@@ -178,7 +187,7 @@ GUI는 아래 네 가지 상태 중 하나이다. 상태 문구는 두 GUI에서
 
 ### 1.9 결함 종류와 후보 목록
 
-3-4는 분류기(`tools/akaze_roi_classifier.py`)로 후보 BBox마다 결함 종류를 예측한다.
+3-3은 분류기(`tools/3-3-2_akaze_roi_classifier.py`)로 후보 BBox마다 결함 종류를 예측한다.
 종류 정보는 `candidates.json`의 각 후보 `class_id`, `class_name`에 있다.
 
 종류 이름은 영문과 한글을 함께 `영문 (한글)` 형식으로 표시한다. 예: `open (단선)`
@@ -201,6 +210,8 @@ GUI는 아래 네 가지 상태 중 하나이다. 상태 문구는 두 GUI에서
 |---|---|---|---|
 
 - 종류별 개수 요약(예: `open 2 · short 1`)을 후보 개수 아래에 표시한다.
+- PySide6의 좁은 결과 패널(폭 22%)에서는 위치 값을 `79,322,107,365`처럼 공백 없이 쓰고,
+  열 제목은 `위치` / `(x1,y1,x2,y2)`, `면적` / `(px)` 두 줄로 쓴다. 종류 열이 남는 폭을 쓴다.
 
 ---
 
@@ -214,10 +225,13 @@ gui/
 ├── widgets/
 │   ├── image_view.py   # 4분할의 한 칸
 │   ├── log_panel.py    # 로그 창
-│   └── result_panel.py # 결과 패널
+│   ├── result_panel.py # 결과 패널
+│   └── compare_view.py # 정합 설정 비교 표 ([정합 비교] 보기)
+├── data.py             # 데이터 위치·경로 변환·JSON/CSV 읽기 (영상 처리 없음)
 ├── main_window.py      # 배치만 담당
 ├── worker.py           # QThread 워커 (3-x 호출)
-└── design_harness.py   # 디자인 확인용 실행 파일 (스크린샷 저장)
+├── design_harness.py   # 디자인 확인용 실행 파일 (스크린샷 저장)
+└── __main__.py         # 실행: python -m gui [--root 데이터폴더]
 ```
 
 - 색과 글꼴 값은 `theme.py`에만 쓴다. 다른 파일에서는 `theme.py`의 상수를 가져다 쓴다.
@@ -230,7 +244,7 @@ gui/
 - 위젯 구분은 `setObjectName`으로 하고 QSS에서 `#이름`으로 지정한다.
 - 그라데이션은 QSS로 쓴다.
   `qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #E88CA1, stop:1 #805B87)`
-- 글꼴은 기존 `tools/3-3_akaze_review_ui.py`의 `configure_font`처럼 맑은 고딕 파일을 등록해서 쓴다.
+- 글꼴은 기존 `tools/3-2-1_akaze_review_ui.py`의 `configure_font`처럼 맑은 고딕 파일을 등록해서 쓴다.
   오프스크린(스크린샷) 환경에서도 한글이 깨지지 않게 하기 위해서다.
 
 ### 2.3 16:9 유지
