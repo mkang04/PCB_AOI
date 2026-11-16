@@ -18,7 +18,7 @@ best.json과 기본 분류기 모델이 준비되어 있을 때 test 결과를 �
 
 ```powershell
 python tools/3-2_akaze_registration.py --split test
-python tools/3-2-1_akaze_review_ui.py --results outputs/akaze_inspection/registration_test
+python tools/3-2-1_akaze_review_ui.py --split test
 python tools/3-3_akaze_defect_candidates.py --split test
 ```
 
@@ -35,7 +35,35 @@ python tools/3-3_akaze_defect_candidates.py --split test
 | 평가 결과 | 저장된 Precision·Recall·F1, TP·FP·FN, 종류별 평가와 JSON 다운로드 |
 | 분석 보고서 | 조회 범위 선택, 데이터 기반 보고서 생성·미리보기, HTML 다운로드·프로젝트 저장 |
 
-기본 폴더는 `defects_test_classified`가 있으면 이를 선택한다. 해당 폴더가 없으면 이름순 첫 결과를 선택한다. 새 test 실행은 `defects_test`를 갱신하므로 왼쪽 메뉴에서 실제 조회할 폴더를 확인한다.
+기본 폴더는 summary 수정 시각이 가장 최근인 완료 결과다. 왼쪽 메뉴에서 실행별 폴더를 선택해 과거 결과도 조회할 수 있다.
+
+## 정합·결함 추출의 실행별 저장
+
+2026-11-16부터 정합과 결함 추출은 매번 경로 접두사 뒤에 한국 시각 `YYYYMMDD_HHMMSS_ffffff`를 붙여 새 폴더에 저장한다. 마지막 여섯 자리는 마이크로초다. 같은 시각이 충돌하면 숫자 접미사를 추가한다.
+
+```text
+outputs/akaze_inspection/
+  registration_test_20261116_143000_123456/
+  registration_test_20261116_150000_234567/
+  defects_test_20261116_151000_345678/
+```
+
+옵션을 생략한 전체 실행은 `registration_날짜시간`, `defects_날짜시간`에 저장한다. `--split test`는 `registration_test_날짜시간`, `defects_test_날짜시간`에 저장한다. `--split trainval` 정합은 기존과 같이 `registration` 접두사를 사용하고, trainval 추출은 `defects_trainval_날짜시간`에 저장한다.
+
+결함 추출은 `--aligned`를 생략하면 해당 접두사의 최신 완료 정합 실행을 자동 선택한다. 정합·결함 검토 GUI도 `--split test`처럼 분할만 지정하면 최신 완료 실행을 연다. 특정 실행은 `--aligned`, `--results`, `--root`에 터미널에 출력된 실제 실행 폴더를 지정한다. 기존 고정 폴더는 새 실행 기록이 없는 경우 기본 입력으로 사용할 수 있다.
+
+```powershell
+python tools/3-2_akaze_registration.py --split test
+python tools/3-2-1_akaze_review_ui.py --split test
+python tools/3-3_akaze_defect_candidates.py --split test
+python tools/3-3-1_akaze_defect_review_ui.py --split test
+```
+
+정합 검토를 저장하고 창을 닫은 뒤 결함 추출을 실행한다. 수동 판정은 해당 정합 실행의 `manual_reviews.csv`에 저장된다. 정합을 새로 실행하면 그 실행에 대한 검토를 진행한다. 여러 작업이 동시에 실행된다면 `--aligned`로 검사할 정합 실행을 지정해 연결을 확정할 수 있다.
+
+`--out outputs/custom`을 지정하면 `outputs/custom_날짜시간`에 저장한다. 실행별 summary의 정합 `config` 또는 추출 `options`에 `run_id`, `run_started_at`을 기록하며, 추출 `options.aligned`에 사용한 정합 실행 경로를 남긴다. `summary.json`은 해당 실행의 저장 작업이 끝난 뒤 확정하므로 중단된 실행은 최신 완료 결과 자동 선택에서 제외된다.
+
+분류기를 학습할 때는 `--candidates`에 사용하려는 `defects_trainval_날짜시간` 실행 폴더를 지정한다. 매 실행마다 JSON·CSV·이미지를 별도로 저장하므로 누적 디스크 사용량이 늘어난다.
 
 종류 필터는 그 종류가 포함된 이미지를 선택한다. 통계에는 선택된 이미지 안의 모든 후보를 포함한다. 평가 결과 탭에는 선택한 폴더 전체의 저장된 평가를 표시하며 검색 필터를 적용하지 않는다.
 
@@ -72,7 +100,7 @@ summary의 대상 목록을 기준으로 읽으므로 폴더에 남은 과거 �
 
 ## 현재 구현 범위와 다음 단계
 
-- 결과 폴더는 각 실행의 최신 결과다. 동일 경로 덮어쓰기로 이전 결과가 교체되므로 누적 검사 이력을 제공하려면 실행별 저장 또는 DB 기록을 추가해야 한다.
+- 정합·추출 결과를 실행별 폴더에 보관하며 사이드바에서 실행을 선택할 수 있다. 실행 간 자동 비교와 DB 저장은 후속 작업이다.
 - 화면의 시각은 `summary.json`의 파일 수정 시각이다. 검사 시각이 저장되어 있지 않아 날짜별 검사·불량 추이를 계산하지 않는다.
 - 여러 PCB 설계가 섞일 수 있어 누적 위치 히트맵을 추가하려면 설계 ID와 이미지 크기·좌표계 정보를 먼저 연결해야 한다.
 - SQLite와 LLM 연결은 다음 단계다. PySide6 저장 형식에 검사 ID·실제 검사 시각·설계 ID·실행 버전을 추가하고, 누적 이력 저장과 데이터 기반 질의응답을 연결한다.
@@ -80,9 +108,12 @@ summary의 대상 목록을 기준으로 읽으므로 폴더에 남은 과거 �
 ## 검증 명령어
 
 ```powershell
-python tools/check_streamlit_dashboard.py
+python tools/5-1_check_streamlit_dashboard.py
+python tools/check_run_history.py
 ```
 
 임시 데이터로 누락 파일·잘못된 BBox·검사 제외의 집계를 확인한다. Streamlit AppTest로 실제 저장 결과의 초기 로드, 검색 결과 없음, ID 검색, 제외 상태 필터, 결과 폴더 전환을 검증한다. 실제 검사 출력은 수정하지 않는다.
 
 보고서 검증에서는 필터 범위의 평가 재집계, 평가 누락·불일치, HTML 이스케이프, 연속 저장 시 파일 보존을 확인한다. AppTest로 보고서 생성 버튼부터 임시 폴더 파일 저장까지 확인한다.
+
+실행별 저장 검증은 실제 test 이미지 한 장을 임시 경로에서 정합·추출 각각 두 번 실행한다. 이전 결과와 수동 판정 보존, 같은 시각의 폴더 충돌 처리, 최신 완료 정합 자동 연결, 이전 고정 경로 호환을 확인한다.

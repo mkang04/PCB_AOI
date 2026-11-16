@@ -1,6 +1,7 @@
 """실행 명령은 python tools/check_streamlit_dashboard.py 이다."""
 
 import json
+import importlib
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -10,8 +11,10 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.inspection_results import PROJECT_ROOT, load_results, summarize_rows
-from tools.inspection_report import build_report, save_report
+results = importlib.import_module("tools.5-3_inspection_results")
+PROJECT_ROOT, load_results, summarize_rows = results.PROJECT_ROOT, results.load_results, results.summarize_rows
+reports = importlib.import_module("tools.5-2_inspection_report")
+build_report, save_report = reports.build_report, reports.save_report
 
 
 def check_loading():
@@ -68,7 +71,7 @@ def check_app():
     html = app.session_state["analysis_report"]["html"]
     assert rows[0]["id"] in html and "<h1>PCB 검사 분석 보고서</h1>" in html
     with tempfile.TemporaryDirectory(dir=PROJECT_ROOT / "outputs") as temporary:
-        with patch("tools.inspection_report.save_report", side_effect=lambda content, directory: save_report(content, temporary)):
+        with patch.object(reports, "save_report", side_effect=lambda content, directory: save_report(content, temporary)):
             app.button(key="save_report").click().run()
         assert not app.exception
         saved = list(Path(temporary).glob("*.html"))

@@ -123,7 +123,7 @@ def main():
         parser.error("모델 확장자는 .yml, .yaml 또는 .xml이어야 합니다")
     if args.out.exists() or args.out.with_suffix(".json").exists():
         parser.error("모델 파일이 이미 있습니다. --out으로 새 경로를 지정하세요")
-    extraction = importlib.import_module("3-4_akaze_defect_candidates")
+    extraction = importlib.import_module("3-3_akaze_defect_candidates")
     features, targets, image_ids, ignored = [], [], [], 0
     for path in sorted(args.candidates.glob("*/candidates.json")):
         result = json.loads(path.read_text(encoding="utf-8-sig"))

@@ -1,9 +1,9 @@
 """저장된 최우수 조합으로 전체 정합과 칸별 ECC 미세 보정을 수행한다.
 
-실행: python tools/3-3_akaze_registration.py
-python tools/3-3_akaze_registration.py --split test
+실행: python tools/3-2_akaze_registration.py
+python tools/3-2_akaze_registration.py --split test
 기존 comparison.csv 또는 정합 summary.json도 --selection으로 사용할 수 있다.
-출력: outputs/akaze_inspection/registration/ (상태별 CSV, JSON, PNG)
+출력: outputs/akaze_inspection/registration_YYYYMMDD_HHMMSS_ffffff/ (한국 시각)
 """
 
 import argparse
@@ -18,7 +18,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-comparison = importlib.import_module("3-1_akaze_best")
+from run_paths import create_run_directory
+
+comparison = importlib.import_module("3-0_akaze_best")
 PROJECT_ROOT, DEFAULT_DATA = comparison.PROJECT_ROOT, comparison.DEFAULT_DATA
 imread_gray, imwrite = comparison.imread_gray, comparison.imwrite
 estimate, extract_features = comparison.estimate, comparison.extract_features
@@ -62,7 +64,7 @@ def main():
     parser.add_argument("--selection", type=Path, default=PROJECT_ROOT / "outputs/akaze_inspection/comparison/best.json")
     parser.add_argument("--data", type=Path, help="Override the saved dataset location")
     parser.add_argument("--warped", type=Path, help="Override the saved warped-image location")
-    parser.add_argument("--out", type=Path, help="생략하면 split에 따른 기본 폴더에 덮어쓰기")
+    parser.add_argument("--out", type=Path, help="저장 경로 접두사. 실행 날짜·시간을 붙여 새 폴더 생성")
     parser.add_argument("--split", choices=["all", "trainval", "test"], default="all")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--ids", nargs="+")
@@ -245,14 +247,9 @@ def diagnose_main(args, best):
     if factory is None:
         raise ValueError("OpenCV 5 contrib의 xfeatures2d.AKAZE_create가 필요합니다")
     detector = factory(threshold=args.threshold, max_points=args.nfeatures)
-    # 상태 변경·대상 축소 시 과거 생성 파일이 다음 단계에 섞이지 않게 한다.
-    for status in ("ok", "failed", "review"):
-        for folder in (args.out / status).glob("*"):
-            if folder.is_dir():
-                for name in ("diagnosis.json", "keypoints.png", "matches.png", "aligned_global.png",
-                             "aligned.png", "valid_mask.png", "overlay.png"):
-                    (folder / name).unlink(missing_ok=True)
-    args.out.mkdir(parents=True, exist_ok=True)
+    args.out, args.run_started_at = create_run_directory(args.out)
+    args.run_id = args.out.name
+    print(f"이번 정합 저장 경로: {args.out}", flush=True)
     config = {k: str(v.resolve()) if isinstance(v, Path) else v for k, v in vars(args).items()}
     config.update(model="similarity", selection=best,
                   selection_rule="min ok_over_10px, max ok_under_3px, min failed, min enabled options",
@@ -326,11 +323,13 @@ def diagnose_main(args, best):
                 handles[record["status"]].flush()
             if (index + 1) % 50 == 0 or index + 1 == len(paths):
                 print(f"[{index+1}/{len(paths)}] failed={failed}, review={review}", flush=True)
-    (args.out / "summary.json").write_text(json.dumps(dict(
+    summary_path = args.out / "summary.json.tmp"
+    summary_path.write_text(json.dumps(dict(
         total=len(paths), failed=failed, review=review, ok=len(paths)-failed-review,
         not_failed=len(paths)-failed, reasons=counts, review_reasons=review_counts,
         selected_ids=[p.stem for p in paths], ok_ids=status_ids["ok"], failed_ids=status_ids["failed"],
         review_ids=status_ids["review"], config=config), ensure_ascii=False, indent=2), encoding="utf-8")
+    summary_path.replace(args.out / "summary.json")
     print(f"성공 {len(status_ids['ok'])}, 실패 {failed}, review {review}/{len(paths)}건 저장: {args.out}")
 
 
