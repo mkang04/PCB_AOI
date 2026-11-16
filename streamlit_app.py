@@ -4,16 +4,18 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
+import importlib
 
 import pandas as pd
 from PIL import Image, ImageOps, UnidentifiedImageError
 import streamlit as st
 
-from tools.inspection_results import (
-    PROJECT_ROOT, RESULT_LABELS, REGISTRATION_LABELS, load_results,
-    read_json, resolve_saved_path, summarize_rows,
-)
-from tools.inspection_report import build_report, save_report
+results = importlib.import_module("tools.5-3_inspection_results")
+PROJECT_ROOT, RESULT_LABELS, REGISTRATION_LABELS = results.PROJECT_ROOT, results.RESULT_LABELS, results.REGISTRATION_LABELS
+load_results, read_json = results.load_results, results.read_json
+resolve_saved_path, summarize_rows = results.resolve_saved_path, results.summarize_rows
+reports = importlib.import_module("tools.5-2_inspection_report")
+build_report, save_report = reports.build_report, reports.save_report
 
 
 OUTPUT_ROOT = PROJECT_ROOT / "outputs/akaze_inspection"
@@ -193,7 +195,8 @@ def main():
             st.info("저장된 결함 추출 결과가 없습니다. 먼저 후보 추출을 실행하세요.")
             st.code("python tools/3-3_akaze_defect_candidates.py --split test", language="powershell")
             st.stop()
-        default = folders.index("defects_test_classified") if "defects_test_classified" in folders else 0
+        newest = max(folders, key=lambda name: (OUTPUT_ROOT / name / "summary.json").stat().st_mtime_ns)
+        default = folders.index(newest)
         name = st.selectbox("결과 폴더", folders, index=default, key="result_folder")
         if st.button("결과 새로고침", width="stretch"):
             cached_results.clear()

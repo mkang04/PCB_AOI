@@ -4,10 +4,13 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
 import json
+import importlib
 from pathlib import Path
 from uuid import uuid4
 
-from tools.inspection_results import CLASS_LABELS, RESULT_LABELS, summarize_rows
+results = importlib.import_module("tools.5-3_inspection_results")
+CLASS_LABELS, RESULT_LABELS = results.CLASS_LABELS, results.RESULT_LABELS
+summarize_rows = results.summarize_rows
 
 
 KST = timezone(timedelta(hours=9))
