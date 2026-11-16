@@ -1,7 +1,7 @@
 """결함 후보 검토 GUI.
 
-실행: python tools/3-4_akaze_defect_review_ui.py
-python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
+실행: python tools/3-3-1_akaze_defect_review_ui.py
+python tools/3-3-1_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
 W/S=이전·다음 이미지, A/D=이전·다음 모드. 휠=확대/축소, 드래그=이동.
 기존 정합 리뷰의 ImageView와 글꼴·경로 처리를 재사용한다.
 """
@@ -19,12 +19,12 @@ from PySide6.QtCore import Qt, QEvent, QTimer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QLabel, QSplitter, QListWidget, QListWidgetItem, QComboBox, QTextBrowser, QMessageBox)
 
-review_ui = importlib.import_module("3-3_akaze_review_ui")
+review_ui = importlib.import_module("3-2-1_akaze_review_ui")
 # 분류기 파일 이름 앞에 번호(3-4_)가 붙어 있어 파일 이름으로 불러온다.
-_classifier = importlib.import_module("3-4_akaze_roi_classifier")
+_classifier = importlib.import_module("3-3-2_akaze_roi_classifier")
 CLASS_NAMES, read_labels = _classifier.CLASS_NAMES, _classifier.read_labels
 ImageView, configure_font, portable_path = review_ui.ImageView, review_ui.configure_font, review_ui.portable_path
-candidates = importlib.import_module("3-4_akaze_defect_candidates")
+candidates = importlib.import_module("3-3_akaze_defect_candidates")
 ROOT, read_gray = candidates.ROOT, candidates.read_gray
 
 CLASS_NAMES_KO = {"background": "배경", "open": "단선", "short": "합선",

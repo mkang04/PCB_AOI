@@ -1,7 +1,7 @@
 """저장된 최우수 조합으로 전체 정합과 칸별 ECC 미세 보정을 수행한다.
 
-실행: python tools/3-3_akaze_registration.py
-python tools/3-3_akaze_registration.py --split test
+실행: python tools/3-2_akaze_registration.py
+python tools/3-2_akaze_registration.py --split test
 기존 comparison.csv 또는 정합 summary.json도 --selection으로 사용할 수 있다.
 출력: outputs/akaze_inspection/registration/ (상태별 CSV, JSON, PNG)
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-comparison = importlib.import_module("3-1_akaze_best")
+comparison = importlib.import_module("3-0_akaze_best")
 PROJECT_ROOT, DEFAULT_DATA = comparison.PROJECT_ROOT, comparison.DEFAULT_DATA
 imread_gray, imwrite = comparison.imread_gray, comparison.imwrite
 estimate, extract_features = comparison.estimate, comparison.extract_features

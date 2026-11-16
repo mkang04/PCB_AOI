@@ -1,6 +1,6 @@
 """후보 BBox의 템플릿·검사 ROI 쌍으로 학습하는 OpenCV Random Forest 분류기.
 
-학습: python tools/3-4_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects
+학습: python tools/3-3-2_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects
 trainval.txt에 포함된 영상만 학습한다. 학습·추출은 사용자가 실행한다.
 정답과 IoU 0.3 이상인 후보는 해당 종류, 겹침이 없는 후보는 background로 학습한다.
 여러 종류가 IoU 기준을 동시에 통과하거나 겹침이 애매한 후보는 학습에서 제외한다.
@@ -123,7 +123,7 @@ def main():
         parser.error("모델 확장자는 .yml, .yaml 또는 .xml이어야 합니다")
     if args.out.exists() or args.out.with_suffix(".json").exists():
         parser.error("모델 파일이 이미 있습니다. --out으로 새 경로를 지정하세요")
-    extraction = importlib.import_module("3-4_akaze_defect_candidates")
+    extraction = importlib.import_module("3-3_akaze_defect_candidates")
     features, targets, image_ids, ignored = [], [], [], 0
     for path in sorted(args.candidates.glob("*/candidates.json")):
         result = json.loads(path.read_text(encoding="utf-8-sig"))

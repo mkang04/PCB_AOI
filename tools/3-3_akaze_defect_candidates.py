@@ -3,19 +3,19 @@
 실행 순서 (프로젝트 루트에서, 정합 결과가 준비된 뒤 실행)
 
 1. 학습용 trainval 후보 추출 (분류기 학습 전이므로 --no-classifier 지정)
-python tools/3-4_akaze_defect_candidates.py --split trainval --no-classifier
+python tools/3-3_akaze_defect_candidates.py --split trainval --no-classifier
 
 2. 후보 BBox별 분류기 학습 (최초 한 번, 학습 데이터·추출 설정을 바꾸면 재학습)
-python tools/3-4_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
+python tools/3-3-2_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
 
 3. 학습한 기본 모델로 test 후보 추출·종류 예측·평가 (background BBox 제외)
-python tools/3-4_akaze_defect_candidates.py --split test
+python tools/3-3_akaze_defect_candidates.py --split test
 
 4. GUI에서 BBox와 예측 종류 확인
-python tools/3-4_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
+python tools/3-3-1_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
 
 분류 없이 test 결함 후보만 추출·평가하려면
-python tools/3-4_akaze_defect_candidates.py --split test --no-classifier
+python tools/3-3_akaze_defect_candidates.py --split test --no-classifier
 
 같은 출력 폴더로 재실행하면 생성 결과를 갱신한다.
 기본 모델: outputs/akaze_inspection/classifier/model.yml (--classifier 생략 시 자동 사용).
@@ -38,9 +38,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# 분류기 파일 이름 앞에 번호(3-4_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+# 분류기 파일 이름 앞에 번호(3-3-2_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-_classifier = importlib.import_module("3-4_akaze_roi_classifier")
+_classifier = importlib.import_module("3-3-2_akaze_roi_classifier")
 CLASS_NAMES, classify_candidates = _classifier.CLASS_NAMES, _classifier.classify_candidates
 load_classifier, read_labels = _classifier.load_classifier, _classifier.read_labels
 
@@ -373,6 +373,26 @@ def self_check():
     print("결함 후보·BBox·Contour·영역 제외·정합 승인 검증 통과 (파일 저장 없음)")
 
 
+def detect_defects(template, aligned, valid, args, classifier=None):
+    # 영상 한 장의 결함 후보 추출·종류 예측 (일괄 처리와 GUI가 함께 사용)
+    if args.border_erode:
+        size = 2 * args.border_erode + 1
+        valid = cv2.erode(valid, np.ones((size, size), np.uint8),
+                          borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    if not valid.any():
+        raise ValueError("정합 영상에 비교 가능한 영역이 없습니다")
+    diff, mask, overlay, candidates = extract_candidates(template, aligned, valid,
+        args.diff_threshold, args.open_size, args.min_area,
+        args.box_pad, args.merge_gap, args.nms_iou, args.edge_ignore)
+    if classifier is not None:
+        classify_candidates(classifier, template, aligned, candidates)
+        candidates = [c for c in candidates if c["class_id"] != 0]
+        for candidate_index, candidate in enumerate(candidates):
+            candidate["index"] = candidate_index
+        overlay = draw_candidates(aligned, candidates)
+    return diff, mask, overlay, candidates
+
+
 def extract_dataset(args):
     paths = sorted(args.aligned.glob("*/*/diagnosis.json"))
     paths = select_split(paths, args.split)
@@ -415,21 +435,7 @@ def extract_dataset(args):
                     raise ValueError("템플릿(temp) 기준 정합만 지원합니다")
                 template, aligned, valid, image_path, source = load_defect_inputs(record, path.parent)
                 result.update(inspection_image_path=image_path, inspection_source=source)
-                if args.border_erode:
-                    size = 2 * args.border_erode + 1
-                    valid = cv2.erode(valid, np.ones((size, size), np.uint8),
-                                      borderType=cv2.BORDER_CONSTANT, borderValue=0)
-                if not valid.any():
-                    raise ValueError("정합 영상에 비교 가능한 영역이 없습니다")
-                diff, mask, overlay, candidates = extract_candidates(template, aligned, valid,
-                    args.diff_threshold, args.open_size, args.min_area,
-                    args.box_pad, args.merge_gap, args.nms_iou, args.edge_ignore)
-                if classifier is not None:
-                    classify_candidates(classifier, template, aligned, candidates)
-                    candidates = [c for c in candidates if c["class_id"] != 0]
-                    for candidate_index, candidate in enumerate(candidates):
-                        candidate["index"] = candidate_index
-                    overlay = draw_candidates(aligned, candidates)
+                diff, mask, overlay, candidates = detect_defects(template, aligned, valid, args, classifier)
                 sample = args.out / result["id"]
                 sample.mkdir(exist_ok=True)
                 for name, image in [("diff", diff), ("mask", mask), ("overlay", overlay)]:
@@ -457,7 +463,8 @@ def extract_dataset(args):
     print(f"저장 완료: {args.out}")
 
 
-def main():
+def build_parser():
+    # GUI도 같은 기본값을 쓰도록 parser 생성을 분리한다.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--aligned", type=Path, help="생략하면 test는 registration_test, 그 외 registration")
     parser.add_argument("--out", type=Path, help="생략하면 split에 따른 기본 폴더에 덮어쓰기")
@@ -481,6 +488,11 @@ def main():
                                 help="분류 모델 경로 (기본: outputs/akaze_inspection/classifier/model.yml)")
     classification.add_argument("--no-classifier", dest="classifier", action="store_const", const=None,
                                 help="분류 없이 후보 추출 (최초 학습 데이터 생성용)")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     if args.self_check:
         self_check()
