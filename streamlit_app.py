@@ -3,17 +3,23 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
+import importlib
 from pathlib import Path
+import sys
 
 import pandas as pd
 from PIL import Image, ImageOps, UnidentifiedImageError
 import streamlit as st
 
-from tools.inspection_results import (
-    PROJECT_ROOT, RESULT_LABELS, REGISTRATION_LABELS, load_results,
-    read_json, resolve_saved_path, summarize_rows,
-)
-from tools.inspection_report import build_report, save_report
+# tools의 5-x 파일은 이름이 숫자로 시작해 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+_results = importlib.import_module("5-3_inspection_results")
+_report = importlib.import_module("5-2_inspection_report")
+PROJECT_ROOT, RESULT_LABELS, REGISTRATION_LABELS = (
+    _results.PROJECT_ROOT, _results.RESULT_LABELS, _results.REGISTRATION_LABELS)
+load_results, read_json, resolve_saved_path, summarize_rows = (
+    _results.load_results, _results.read_json, _results.resolve_saved_path, _results.summarize_rows)
+build_report, save_report = _report.build_report, _report.save_report
 
 
 OUTPUT_ROOT = PROJECT_ROOT / "outputs/akaze_inspection"

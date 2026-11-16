@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--inspect", action="store_true", help="[검사 시작]까지 실행")
     parser.add_argument("--select", type=int, help="결과 목록에서 선택할 후보 index")
     parser.add_argument("--gt", action="store_true", help="[정답 표시] 켜기")
+    parser.add_argument("--features", action="store_true", help="[특징점]·[매칭 선] 켜기")
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     args = parser.parse_args()
@@ -44,7 +45,12 @@ def main():
     loaded = lambda: window.result is not None and not window._old_workers  # noqa: E731
     wait(app, loaded)
     if args.id:
-        ids = [s.id for s in window.samples]
+        wait(app, lambda: bool(window.summary))
+        if args.id not in [s.id for s in window.visible]:
+            # 기본 필터(오검출·미검출 있음)에 없는 영상이면 '전체'로 바꿔서 찾는다.
+            window.filter_combo.setCurrentIndex(0)
+            wait(app, loaded)
+        ids = [s.id for s in window.visible]
         window.combo.setCurrentIndex(ids.index(args.id))
         wait(app, lambda: loaded() and window.result["id"] == args.id)
     if args.inspect:
@@ -52,6 +58,11 @@ def main():
         wait(app, lambda: window.state != "running")
     if args.gt:
         window.gt_check.setChecked(True)
+    if args.features:
+        window.feature_check.setChecked(True)
+        window.link_check.setChecked(True)
+        # 매칭 안 된 특징점은 백그라운드로 다시 찾으므로 끝날 때까지 기다린다.
+        wait(app, lambda: window.result is None or window.result.get("keypoints") is not None)
     if args.select is not None:
         window.panel.select(args.select)
         window.highlight(args.select)

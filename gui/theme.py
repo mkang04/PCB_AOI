@@ -1,10 +1,16 @@
-"""대시보드의 색·글꼴 값과 앱 전체 QSS (pcb-aoi-gui-design 1.2~1.3, 2.2)."""
+"""대시보드의 색·글꼴·크기 값과 앱 전체 QSS (pcb-aoi-gui-design 1.2~1.3, 2.x).
+
+2026-11-16 개편: 색 값은 유지하고, 이미지 영역만 어두운 작업대로 바꿨다.
+그라데이션은 로고 마크와 진행 바에만 쓴다.
+"""
 
 from pathlib import Path
 
 from PySide6.QtGui import QFont, QFontDatabase
 
-# 1.2 기본 색
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+# 1.2 기본 색 (유지)
 BG = "#F9F9F9"
 SURFACE = "#FFFFFF"
 IMAGE_BG = "#F2F2F2"
@@ -15,14 +21,29 @@ ACCENT_PINK = "#E88CA1"
 ACCENT_PURPLE = "#805B87"
 ACCENT_SOFT = "#F6E6EC"
 GRADIENT = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT_PINK}, stop:1 {ACCENT_PURPLE})"
+PURPLE_HOVER = "#6E4C75"      # 주 버튼 마우스 올림 (보라를 조금 어둡게)
+
+# 어두운 이미지 작업대 (개편 시 추가)
+WORKBENCH_BG = "#1C1C1F"      # 이미지 칸 바탕(영상 양옆 여백 포함)
+WORKBENCH_GAP = "#2C2C31"     # 칸 사이 구분선
+WORKBENCH_TEXT = "#E6E6EA"    # 칸 제목
+WORKBENCH_TEXT_SUB = "#A3A3AD"  # 칸 설명·범례·빈 칸 문구 (작업대 바탕 대비 약 7:1)
 
 # 1.2 이미지 위 표시
 BBOX_DEFECT = "#FF2D2D"
 BBOX_GT = "#1FBF5B"
+BBOX_GT_LABEL_BG = "#2F7D4F"   # 미검출 정답 이름표 바탕(흰 글자 대비를 위해 양호 글자색 사용)
 BBOX_WIDTH = 2
 BBOX_SELECTED_WIDTH = 3
 BBOX_SELECTED_FILL_ALPHA = 0.15
 BBOX_LABEL_PT = 10
+# 정합 특징점(기준·정합 칸): 결함 빨강·정답 초록·분홍·보라와 헷갈리지 않는 청록/주황
+FEATURE_INLIER = "#2EC4D6"     # RANSAC 내점(정합에 쓰인 매칭)
+FEATURE_OUTLIER = "#F5A524"    # RANSAC 외점(버려진 매칭)
+FEATURE_UNMATCHED = "#9AA0A6"  # 매칭되지 않은 특징점(회색, 흰·검정 배선 위 모두 보임)
+FEATURE_POINT_RADIUS = 3       # 점 반지름(화면 px)
+FEATURE_UNMATCHED_RADIUS = 2   # 매칭 안 된 점 반지름(화면 px)
+FEATURE_LINE_ALPHA = 0.55      # 연결선 불투명도
 
 # 1.2 상태 색: (글자, 바탕, 테두리)
 STATUS = {
@@ -34,29 +55,35 @@ STATUS = {
 
 # 1.3 글꼴
 FONT_PATH = Path("C:/Windows/Fonts/malgun.ttf")
-FONT_HEADER_PT = 16
-FONT_TITLE_PT = 12
-FONT_BODY_PT = 11
-FONT_CAPTION_PT = 10
-FONT_LOG_PT = 10
+FONT_BODY_PT = 10.5
+FONT_TITLE_PT = 11.5
+FONT_CAPTION_PT = 9.5
+FONT_SECTION_PT = 9.5
+FONT_LOG_PT = 9.5
 FONT_LOG_FAMILY = "Consolas"
 
-# 1.4~1.5 배치 (기준 1920×1080 대비 비율)
-BASE_WIDTH, BASE_HEIGHT = 1920, 1080
+# 배치 (px)
 MIN_WIDTH, MIN_HEIGHT = 1280, 720
-HEADER_RATIO = 0.06
-TOOLBAR_RATIO = 0.06
-LOG_RATIO = 0.18
-IMAGE_AREA_RATIO = 0.78
-GAP_PX = 16
-PANEL_PADDING_PX = 12
+TOPBAR_HEIGHT = 56
+STATUSBAR_HEIGHT = 34
+LOG_DRAWER_HEIGHT = 180      # 바텀시트 안 로그 글 영역 높이
+LOG_SHEET_HEADER = 34        # 바텀시트 손잡이·제목 줄 높이
+LOG_SHEET_MS = 220           # 바텀시트 열기·닫기 애니메이션 시간
+PANEL_RATIO, PANEL_MIN, PANEL_MAX = 0.24, 340, 460
+CELL_GAP = 2
+PANEL_PADDING_PX = 20
 RADIUS_PX = 8
+
+
+def asset(name):
+    # QSS url()용 경로 (공백이 있어 따옴표로 감싼다)
+    return '"' + (ASSETS / name).as_posix() + '"'
 
 
 def configure_font(app):
     # 오프스크린 환경에서도 한글을 표시하도록 맑은 고딕 파일을 등록한다(3-2-1과 같은 방식).
     font = QFont(app.font())
-    font.setPointSize(FONT_BODY_PT)
+    font.setPointSizeF(FONT_BODY_PT)
     if FONT_PATH.exists():
         families = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(FONT_PATH)))
         if families:
@@ -67,64 +94,131 @@ def configure_font(app):
 def _status_rules():
     rules = []
     for name, (text, back, border) in STATUS.items():
-        rules.append(f'QLabel#Badge[state="{name}"] {{ color: {text}; background: {back};'
-                     f' border: 1px solid {border}; }}')
+        rules.append(f'QLabel#Badge[state="{name}"] {{ color: {text}; background: {SURFACE}; border: 1px solid {border}; }}')
+        rules.append(f'QLabel#StateDot[state="{name}"] {{ background: {text}; }}')
     return "\n".join(rules)
 
 
 QSS = f"""
+* {{ outline: none; }}
 QWidget {{ color: {TEXT}; font-size: {FONT_BODY_PT}pt; }}
-QMainWindow, QWidget#Root, QWidget#Content {{ background: {BG}; }}
+QMainWindow, QWidget#Root {{ background: {BG}; }}
+QToolTip {{ background: {TEXT}; color: #FFFFFF; border: none; padding: 5px 8px; font-size: {FONT_CAPTION_PT}pt; }}
 
-QFrame#Header {{ background: {GRADIENT}; border-radius: {RADIUS_PX}px; }}
-QLabel#HeaderTitle {{ color: #FFFFFF; font-size: {FONT_HEADER_PT}pt; font-weight: bold; background: transparent; }}
-QLabel#HeaderCaption {{ color: #FFFFFF; font-size: {FONT_TITLE_PT}pt; font-weight: bold; background: transparent; }}
+/* 상단 바 */
+QFrame#TopBar {{ background: {SURFACE}; border: none; border-bottom: 1px solid {BORDER}; }}
+QFrame#LogoMark {{ background: {GRADIENT}; border-radius: 4px; }}
+QLabel#AppTitle {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; }}
+QFrame#VRule {{ background: {BORDER}; }}
+QLabel#StateText {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; }}
+QLabel#StateDot {{ border-radius: 4px; }}
 
-QFrame#Toolbar, QFrame#Panel, QFrame#ImageCell, QFrame#LogPanel {{
-    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_PX}px; }}
+/* 버튼: 기본은 테두리 없는 버튼, 주 버튼만 보라 */
+QPushButton {{ background: transparent; border: 2px solid transparent; border-radius: 6px; padding: 4px 8px; color: {TEXT}; }}
+QPushButton:hover {{ background: {IMAGE_BG}; }}
+QPushButton:pressed {{ background: {BORDER}; }}
+QPushButton:focus {{ border-color: {ACCENT_PURPLE}; }}
+QPushButton:disabled {{ color: #B5B5B5; }}
+QPushButton#Icon {{ padding: 4px; }}
+QPushButton#WinButton, QPushButton#WinClose {{ background: transparent; border: none; border-radius: 4px; padding: 6px 10px; }}
+QPushButton#WinButton:hover {{ background: {BORDER}; }}
+QPushButton#WinClose:hover {{ background: #E81123; }}
+QPushButton#Primary {{ background: {ACCENT_PURPLE}; color: #FFFFFF; font-weight: bold; padding: 5px 16px;
+    border: 2px solid {ACCENT_PURPLE}; }}
+QPushButton#Primary:hover {{ background: {PURPLE_HOVER}; border-color: {PURPLE_HOVER}; }}
+QPushButton#Primary:focus {{ border-color: {TEXT}; }}
+QPushButton#Primary:disabled {{ background: {IMAGE_BG}; color: {TEXT_SUB}; border-color: {IMAGE_BG}; }}
+QPushButton#Primary[running="true"] {{ background: {SURFACE}; color: {ACCENT_PURPLE}; border-color: {ACCENT_PURPLE}; }}
+QPushButton#Link {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; padding: 1px 4px; }}
+QPushButton#Link:hover {{ color: {ACCENT_PURPLE}; background: transparent; }}
 
-QLabel#PanelTitle, QLabel#CellTitle {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; background: transparent; border: none; }}
-QLabel#Caption {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; background: transparent; border: none; }}
-QLabel#Body {{ background: transparent; border: none; }}
-QLabel#Count {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; background: transparent; border: none; }}
+/* 보기 전환: 회색 홈 안의 흰 선택 칸 */
+QFrame#Segmented {{ background: {IMAGE_BG}; border-radius: 8px; }}
+QFrame#Segmented QPushButton {{ color: {TEXT_SUB}; padding: 3px 12px; border-radius: 6px; }}
+QFrame#Segmented QPushButton:hover {{ color: {TEXT}; background: transparent; }}
+QFrame#Segmented QPushButton:checked {{ background: {SURFACE}; color: {TEXT}; font-weight: bold; border-color: {SURFACE}; }}
+QFrame#Segmented QPushButton:focus {{ border-color: {ACCENT_PURPLE}; }}
 
-QLabel#Badge {{ border-radius: 6px; padding: 3px 10px; font-size: {FONT_CAPTION_PT}pt; font-weight: bold; }}
+/* 선택 칸 */
+QComboBox {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 10px; min-height: 20px; }}
+QComboBox:hover {{ border-color: #CFCFCF; }}
+QComboBox:focus, QComboBox:on {{ border-color: {ACCENT_PURPLE}; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{ image: url({asset("chevron-down.svg")}); width: 14px; height: 14px; }}
+QComboBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
+QComboBox QAbstractItemView {{ background: {SURFACE}; border: 1px solid {BORDER}; padding: 4px;
+    selection-background-color: {ACCENT_SOFT}; selection-color: {TEXT}; outline: none; }}
+
+/* 체크박스 */
+QCheckBox {{ background: transparent; spacing: 8px; color: {TEXT}; border: 2px solid transparent;
+    border-radius: 6px; padding: 2px 4px; }}
+QCheckBox:focus {{ border-color: {ACCENT_PURPLE}; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; }}
+QCheckBox::indicator:unchecked {{ background: {SURFACE}; border: 1px solid #BDBDBD; }}
+QCheckBox::indicator:unchecked:hover {{ border-color: {ACCENT_PURPLE}; }}
+QCheckBox::indicator:checked {{ background: {ACCENT_PURPLE}; border: 1px solid {ACCENT_PURPLE};
+    image: url({asset("check.svg")}); }}
+
+/* 이미지 작업대 */
+QWidget#Workbench {{ background: {WORKBENCH_GAP}; }}
+QFrame#ImageCell {{ background: {WORKBENCH_BG}; border: none; }}
+QLabel#CellTitle {{ color: {WORKBENCH_TEXT}; font-weight: bold; background: transparent; }}
+QFrame#ImageCell QCheckBox {{ color: {WORKBENCH_TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; }}
+QFrame#ImageCell QCheckBox:checked {{ color: {WORKBENCH_TEXT}; }}
+QLabel#CellCaption {{ color: {WORKBENCH_TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; background: transparent; }}
+
+/* 오른쪽 패널 */
+QFrame#SidePanel {{ background: {SURFACE}; border: none; border-left: 1px solid {BORDER}; }}
+QLabel#PanelId {{ font-size: 13pt; font-weight: bold; }}
+QLabel#Section {{ color: {TEXT_SUB}; font-size: {FONT_SECTION_PT}pt; font-weight: bold; }}
+QLabel#Caption {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; }}
+QLabel#SectionTitle {{ color: {TEXT_SUB}; font-size: {FONT_SECTION_PT}pt; font-weight: bold; }}
+QLabel#Kbd {{ color: {TEXT}; background: {IMAGE_BG}; border: 1px solid {BORDER}; border-radius: 4px;
+    font-size: {FONT_CAPTION_PT}pt; padding: 0px 5px; min-width: 12px; }}
+QLabel#Body {{ background: transparent; }}
+QLabel#Count {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; }}
+QLabel#Badge {{ border-radius: 10px; padding: 2px 10px; font-size: {FONT_CAPTION_PT}pt; font-weight: bold; }}
 {_status_rules()}
-QLabel#Notice {{ color: {STATUS["failed"][0]}; background: {STATUS["failed"][1]};
-    border: 1px solid {STATUS["failed"][2]}; border-radius: 6px; padding: 6px 8px; }}
+QLabel#Notice {{ color: {STATUS["failed"][0]}; background: {STATUS["failed"][1]}; border: none;
+    border-radius: 6px; padding: 8px 10px; }}
+QLabel#Info {{ color: {STATUS["info"][0]}; background: {STATUS["info"][1]}; border: none;
+    border-radius: 6px; padding: 8px 10px; }}
+QToolButton#Fold {{ background: transparent; border: 2px solid transparent; border-radius: 6px; color: {TEXT_SUB};
+    font-size: {FONT_SECTION_PT}pt; font-weight: bold; padding: 1px 4px; }}
+QToolButton#Fold:hover {{ color: {ACCENT_PURPLE}; }}
+QToolButton#Fold:focus {{ color: {ACCENT_PURPLE}; border-color: {ACCENT_PURPLE}; }}
 
-QPushButton {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 14px; }}
-QPushButton:hover {{ background: {ACCENT_SOFT}; }}
-QPushButton:focus {{ border: 1px solid {ACCENT_PURPLE}; }}
-QPushButton:disabled {{ color: #B5B5B5; background: {BG}; }}
-QPushButton:checked {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT_PURPLE}; color: {ACCENT_PURPLE}; font-weight: bold; }}
-QPushButton#Primary {{ background: {GRADIENT}; color: #FFFFFF; font-size: {FONT_TITLE_PT}pt; font-weight: bold; border: none; padding: 5px 18px; }}
-QPushButton#Primary:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #DE7C93, stop:1 #73507A); }}
-QPushButton#Primary:disabled {{ background: #D9CFDB; color: #FFFFFF; }}
-
-QComboBox {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px 8px; }}
-QComboBox:focus {{ border: 1px solid {ACCENT_PURPLE}; }}
-QComboBox QAbstractItemView {{ background: {SURFACE}; selection-background-color: {ACCENT_SOFT}; selection-color: {TEXT}; }}
-QCheckBox {{ background: transparent; spacing: 6px; }}
-QCheckBox::indicator:checked {{ background: {ACCENT_PURPLE}; border: 1px solid {ACCENT_PURPLE}; border-radius: 3px; }}
-QCheckBox::indicator:unchecked {{ background: {SURFACE}; border: 1px solid #BDBDBD; border-radius: 3px; }}
-
-QTableWidget {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; gridline-color: {BORDER};
+/* 표: 테두리·격자 없이 행 간격으로 구분 */
+QTableWidget {{ background: {SURFACE}; border: 2px solid transparent; border-radius: 6px; gridline-color: transparent;
     selection-background-color: {ACCENT_SOFT}; selection-color: {TEXT}; }}
-QTableWidget::item:hover {{ background: {ACCENT_SOFT}; }}
-QHeaderView::section {{ background: {BG}; color: {TEXT_SUB}; border: none; border-bottom: 1px solid {BORDER};
-    padding: 4px 6px; font-size: {FONT_CAPTION_PT}pt; font-weight: bold; }}
-QTableWidget#Candidates QHeaderView::section {{ padding: 4px 3px; }}
-QTableCornerButton::section {{ background: {BG}; border: none; }}
+QTableWidget:focus {{ border-color: {ACCENT_PURPLE}; }}
+QTableWidget::item {{ padding: 0 4px; border-bottom: 1px solid #F0F0F0; }}
+QTableWidget::item:hover {{ background: #FAF3F6; }}
+QTableWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
+QHeaderView::section {{ background: {SURFACE}; color: {TEXT_SUB}; border: none; border-bottom: 1px solid {BORDER};
+    padding: 6px 4px; font-size: {FONT_CAPTION_PT}pt; font-weight: bold; }}
+QTableCornerButton::section {{ background: {SURFACE}; border: none; }}
 
-QTextEdit#Log {{ background: {SURFACE}; border: none; font-family: {FONT_LOG_FAMILY}; font-size: {FONT_LOG_PT}pt; }}
-QProgressBar {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 5px; text-align: center;
-    color: {TEXT}; font-size: {FONT_CAPTION_PT}pt; }}
-QProgressBar::chunk {{ background: {GRADIENT}; border-radius: 4px; }}
+/* 정합 비교 화면 */
+QWidget#ComparePage {{ background: {BG}; }}
+QFrame#CompareCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_PX}px; }}
+QLabel#PanelTitle {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; }}
 
-QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: #D6D6D6; border-radius: 4px; min-height: 24px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; }}
-QScrollBar::handle:horizontal {{ background: #D6D6D6; border-radius: 4px; min-width: 24px; }}
+/* 상태 줄과 로그 */
+QFrame#StatusBar {{ background: {SURFACE}; border: none; border-top: 1px solid {BORDER}; }}
+QLabel#LastLog {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; }}
+QLabel#LastLog[error="true"] {{ color: {STATUS["failed"][0]}; }}
+QFrame#LogSheet {{ background: {SURFACE}; border: 1px solid {BORDER}; border-bottom: none;
+    border-top-left-radius: 12px; border-top-right-radius: 12px; }}
+QFrame#SheetHandle {{ background: #CFCFCF; border: none; border-radius: 2px; }}
+QTextEdit#Log {{ background: transparent; border: none;
+    font-family: {FONT_LOG_FAMILY}; font-size: {FONT_LOG_PT}pt; padding: 0px 12px 8px 12px; }}
+QProgressBar {{ background: {IMAGE_BG}; border: none; border-radius: 2px; }}
+QProgressBar::chunk {{ background: {GRADIENT}; border-radius: 2px; }}
+
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: #D6D6D6; border-radius: 3px; min-height: 24px; }}
+QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: #D6D6D6; border-radius: 3px; min-width: 24px; }}
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; height: 0; width: 0; }}
 """

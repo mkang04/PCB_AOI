@@ -18,8 +18,17 @@ STATUS_ORDER = ("ok", "review", "failed")
 # 다른 컴퓨터에서 저장된 절대 경로를 데이터 폴더 기준으로 바꿀 때 쓰는 기준 폴더 이름
 ANCHORS = ("akaze_inspection", "DeepPCB", "warped_persp0")
 
-# 정합 상태 폴더 → 목록에 붙일 짧은 이름
-STATUS_TEXT = {"ok": "양호", "review": "검토", "failed": "실패"}
+# 정합 상태 폴더 → 배지와 같은 문구 (집계 전 목록 표시용)
+STATUS_TEXT = {"ok": "정합 양호", "review": "검토 필요", "failed": "정합 실패"}
+STATUS_STATE = {"ok": "ok", "review": "review", "failed": "failed"}
+
+# 검사 이미지 필터: (표시 이름, 조건 키)
+FILTERS = [("전체", None), ("정합 양호", "ok"), ("검토 필요", "review"), ("정합 실패", "failed"),
+           ("오검출·미검출 있음", "suspect")]
+
+# best.json selection_rule 항목 → 한국어
+SELECTION_RULE_KO = {"min ok_over_10px": "양호 중 10px 초과 최소", "max ok_under_3px": "양호 중 3px 이하 최대",
+                     "min failed": "실패 최소", "min enabled options": "켜는 옵션 최소"}
 
 # 1.9 결함 종류 한글 이름
 KIND_KO = {"open": "단선", "short": "합선", "mousebite": "마우스바이트",
@@ -161,9 +170,11 @@ def load_compare(root):
     with path.open(encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
     best_path = Path(root) / BEST_JSON
-    adopted = None
+    adopted, rule = None, None
     if best_path.is_file():
         best = read_json(best_path)
+        if best.get("selection_rule"):
+            rule = " → ".join(SELECTION_RULE_KO.get(p.strip(), p.strip()) for p in best["selection_rule"].split(","))
         for index, row in enumerate(rows):
             try:
                 same = all(abs(float(row[key]) - float(best[key])) < 1e-9
@@ -173,7 +184,7 @@ def load_compare(root):
             if same and str(row.get("bidirectional_ratio")) == str(best.get("bidirectional_ratio")):
                 adopted = index
                 break
-    return dict(path=path, rows=rows, adopted=adopted)
+    return dict(path=path, rows=rows, adopted=adopted, rule=rule)
 
 
 def format_value(value, kind):

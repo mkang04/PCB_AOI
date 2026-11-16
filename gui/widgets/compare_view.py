@@ -11,7 +11,7 @@ from .. import data, theme
 class CompareView(QFrame):
     def __init__(self):
         super().__init__()
-        self.setObjectName("Panel")
+        self.setObjectName("CompareCard")
         title = QLabel("정합 설정 비교")
         title.setObjectName("PanelTitle")
         self.caption = QLabel("")
@@ -36,10 +36,19 @@ class CompareView(QFrame):
         pad = theme.PANEL_PADDING_PX
         layout.setContentsMargins(pad, pad, pad, pad)
         layout.setSpacing(8)
+        self.rule_title = QLabel("채택 기준")
+        self.rule_title.setObjectName("PanelTitle")
+        self.rule = QLabel("")
+        self.rule.setObjectName("Body")
+        self.rule.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(self.caption)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(self.table)
         layout.addWidget(self.note)
+        layout.addSpacing(12)
+        layout.addWidget(self.rule_title)
+        layout.addWidget(self.rule)
+        layout.addStretch(1)
 
     def show_compare(self, compare):
         self.table.setRowCount(0)
@@ -66,3 +75,10 @@ class CompareView(QFrame):
                     item.setFont(bold)
                 self.table.setItem(r, c, item)
         self.table.resizeRowsToContents()
+        # 표 높이를 행 수에 맞춰 아래 빈 공간을 채택 기준 설명에 쓴다.
+        height = self.table.horizontalHeader().sizeHint().height() + sum(self.table.rowHeight(r) for r in range(len(rows)))
+        self.table.setFixedHeight(height + 2 * self.table.frameWidth() + 4)
+        rule = compare.get("rule")
+        self.rule_title.setVisible(bool(rule))
+        self.rule.setVisible(bool(rule))
+        self.rule.setText(f"best.json의 선택 규칙을 이 순서로 비교해 정했습니다: {rule}" if rule else "")

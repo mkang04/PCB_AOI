@@ -1,5 +1,6 @@
-"""실행 명령은 python tools/check_streamlit_dashboard.py 이다."""
+"""실행 명령은 python tools/5-1_check_streamlit_dashboard.py 이다."""
 
+import importlib
 import json
 import sys
 import tempfile
@@ -9,9 +10,12 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.inspection_results import PROJECT_ROOT, load_results, summarize_rows
-from tools.inspection_report import build_report, save_report
+# 5-x 파일 이름이 숫자로 시작해 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_results = importlib.import_module("5-3_inspection_results")
+_report = importlib.import_module("5-2_inspection_report")
+PROJECT_ROOT, load_results, summarize_rows = _results.PROJECT_ROOT, _results.load_results, _results.summarize_rows
+build_report, save_report = _report.build_report, _report.save_report
 
 
 def check_loading():
@@ -68,7 +72,7 @@ def check_app():
     html = app.session_state["analysis_report"]["html"]
     assert rows[0]["id"] in html and "<h1>PCB 검사 분석 보고서</h1>" in html
     with tempfile.TemporaryDirectory(dir=PROJECT_ROOT / "outputs") as temporary:
-        with patch("tools.inspection_report.save_report", side_effect=lambda content, directory: save_report(content, temporary)):
+        with patch.object(_report, "save_report", side_effect=lambda content, directory: save_report(content, temporary)):
             app.button(key="save_report").click().run()
         assert not app.exception
         saved = list(Path(temporary).glob("*.html"))

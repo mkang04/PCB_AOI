@@ -7,7 +7,13 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from tools.inspection_results import CLASS_LABELS, RESULT_LABELS, summarize_rows
+import importlib
+import sys
+
+# 5-3 파일 이름이 숫자로 시작해 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_results = importlib.import_module("5-3_inspection_results")
+CLASS_LABELS, RESULT_LABELS, summarize_rows = _results.CLASS_LABELS, _results.RESULT_LABELS, _results.summarize_rows
 
 
 KST = timezone(timedelta(hours=9))
