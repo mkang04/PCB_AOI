@@ -3,8 +3,8 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
-from pathlib import Path
 import importlib
+from pathlib import Path
 
 import pandas as pd
 from PIL import Image, ImageOps, UnidentifiedImageError

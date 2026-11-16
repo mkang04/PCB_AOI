@@ -26,3 +26,8 @@ desktop.ini
 
 # 환경 변수
 .env
+
+# 개인용 에이전트 스킬 (npx skills로 설치, 공유 안 함)
+.agents/
+.claude/skills/impeccable
+skills-lock.json
