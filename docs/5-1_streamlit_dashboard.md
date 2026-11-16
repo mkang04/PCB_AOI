@@ -80,7 +80,7 @@ summary의 대상 목록을 기준으로 읽으므로 폴더에 남은 과거 �
 ## 검증 명령어
 
 ```powershell
-python tools/check_streamlit_dashboard.py
+python tools/5-1_check_streamlit_dashboard.py
 ```
 
 임시 데이터로 누락 파일·잘못된 BBox·검사 제외의 집계를 확인한다. Streamlit AppTest로 실제 저장 결과의 초기 로드, 검색 결과 없음, ID 검색, 제외 상태 필터, 결과 폴더 전환을 검증한다. 실제 검사 출력은 수정하지 않는다.
