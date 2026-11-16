@@ -4,16 +4,13 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
 import json
+import importlib
 from pathlib import Path
 from uuid import uuid4
 
-import importlib
-import sys
-
-# 5-3 파일 이름이 숫자로 시작해 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_results = importlib.import_module("5-3_inspection_results")
-CLASS_LABELS, RESULT_LABELS, summarize_rows = _results.CLASS_LABELS, _results.RESULT_LABELS, _results.summarize_rows
+results = importlib.import_module("tools.5-3_inspection_results")
+CLASS_LABELS, RESULT_LABELS = results.CLASS_LABELS, results.RESULT_LABELS
+summarize_rows = results.summarize_rows
 
 
 KST = timezone(timedelta(hours=9))

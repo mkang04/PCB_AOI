@@ -1,7 +1,8 @@
 """정합 실패·리뷰 검토 GUI
 
 실행: python tools/3-2-1_akaze_review_ui.py
-python tools/3-2-1_akaze_review_ui.py --results outputs/akaze_inspection/registration_test
+python tools/3-2-1_akaze_review_ui.py --split test
+기본은 최신 완료 실행이며, --results로 특정 실행 폴더를 지정할 수 있다.
 휠=확대/축소, 드래그=이동. 판단과 메모는 선택 변경 시 자동 저장한다.
 원본 진단은 수정하지 않고 결과 폴더의 manual_reviews.csv에 저장한다.
 """
@@ -21,6 +22,8 @@ from PySide6.QtGui import QImage, QPixmap, QPainter, QFont, QFontDatabase, QColo
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
     QLabel, QPushButton, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
     QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox)
+
+from run_paths import latest_run
 
 registration = importlib.import_module("3-2_akaze_registration")
 PROJECT_ROOT, imread_gray = registration.PROJECT_ROOT, registration.imread_gray
@@ -511,8 +514,15 @@ class ReviewWindow(QMainWindow):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--results', type=Path, default=PROJECT_ROOT / 'outputs/akaze_inspection/registration')
+    parser.add_argument('--results', type=Path, help='확인할 정합 실행 폴더')
+    parser.add_argument('--split', choices=['all', 'trainval', 'test'], default='all')
     args = parser.parse_args()
+    if args.results is None:
+        suffix = '_test' if args.split == 'test' else ''
+        try:
+            args.results = latest_run(PROJECT_ROOT / f'outputs/akaze_inspection/registration{suffix}')
+        except OSError as exc:
+            parser.error(str(exc))
     app = QApplication(sys.argv[:1])
     configure_font(app)
     window = ReviewWindow(args.results)

@@ -6,22 +6,23 @@
 python tools/3-3_akaze_defect_candidates.py --split trainval --no-classifier
 
 2. 후보 BBox별 분류기 학습 (최초 한 번, 학습 데이터·추출 설정을 바꾸면 재학습)
-python tools/3-3-2_akaze_roi_classifier.py --candidates outputs/akaze_inspection/defects_trainval
+python tools/3-3-2_akaze_roi_classifier.py --candidates 저장된_trainval_실행폴더
 
 3. 학습한 기본 모델로 test 후보 추출·종류 예측·평가 (background BBox 제외)
 python tools/3-3_akaze_defect_candidates.py --split test
 
 4. GUI에서 BBox와 예측 종류 확인
-python tools/3-3-1_akaze_defect_review_ui.py --root outputs/akaze_inspection/defects_test
+python tools/3-3-1_akaze_defect_review_ui.py --split test
 
 분류 없이 test 결함 후보만 추출·평가하려면
 python tools/3-3_akaze_defect_candidates.py --split test --no-classifier
 
-같은 출력 폴더로 재실행하면 생성 결과를 갱신한다.
+매번 출력 경로에 한국 시각 YYYYMMDD_HHMMSS_ffffff를 붙여 새 폴더를 만든다.
+--aligned 생략 시 해당 split에서 가장 최근에 완료된 정합 결과를 사용한다.
 기본 모델: outputs/akaze_inspection/classifier/model.yml (--classifier 생략 시 자동 사용).
 모델이 없으면 먼저 1~2번을 실행한다. 이미 학습했다면 3번부터 실행한다.
 모델 경로를 변경한 경우 3번에 --classifier 변경한/모델.yml을 추가한다.
-출력: outputs/akaze_inspection/defects/ (후보 PNG·JSON, candidates.csv, evaluation.csv·json)
+출력: outputs/akaze_inspection/defects_YYYYMMDD_HHMMSS_ffffff/ (test는 defects_test_...)
 흰색 강제 OK 영상도 처리한다. 원래 정합이 불량하면 원본 test와 temp를 비교한다.
 마스크 처리: 3×3 열림 → 템플릿 배선 경계 1px 제거 → 3×3 열림.
 최종 평가: --split test (각 정합 기록의 데이터 폴더에 있는 test.txt 기준).
@@ -38,7 +39,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# 분류기 파일 이름 앞에 번호(3-3-2_)가 붙어 일반 import로는 불러올 수 없으므로, 파일 이름으로 불러온다.
+from run_paths import create_run_directory, latest_run
+
+# 분류기 파일 이름 앞에 번호가 붙어 있어 파일 이름으로 불러온다.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _classifier = importlib.import_module("3-3-2_akaze_roi_classifier")
 CLASS_NAMES, classify_candidates = _classifier.CLASS_NAMES, _classifier.classify_candidates
@@ -410,12 +413,9 @@ def extract_dataset(args):
         with review_path.open(encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 reviews[(row["status"], row["id"])] = row["judgment"]
-    # 제외된 이미지도 이전 결과가 남지 않도록 생성 파일만 정리한다.
-    for sample in args.out.glob("*"):
-        if sample.is_dir():
-            for name in ("diff.png", "mask.png", "overlay.png", "candidates.json"):
-                (sample / name).unlink(missing_ok=True)
-    args.out.mkdir(parents=True, exist_ok=True)
+    args.out, args.run_started_at = create_run_directory(args.out)
+    args.run_id = args.out.name
+    print(f"정합 입력 경로: {args.aligned}\n이번 결함 추출 저장 경로: {args.out}", flush=True)
     records = []
     with (args.out / "candidates.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["id", "index", "x1", "y1", "x2", "y2", "area_pixels",
@@ -458,16 +458,18 @@ def extract_dataset(args):
                    skipped=[r for r in records if r["status"] == "skipped"],
                    records=[{k: v for k, v in r.items() if k != "candidates"} for r in records],
                    options={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()})
-    (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     save_evaluation(records, args.out, args.iou)
+    summary_path = args.out / "summary.json.tmp"
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    summary_path.replace(args.out / "summary.json")
     print(f"저장 완료: {args.out}")
 
 
 def build_parser():
     # GUI도 같은 기본값을 쓰도록 parser 생성을 분리한다.
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aligned", type=Path, help="생략하면 test는 registration_test, 그 외 registration")
-    parser.add_argument("--out", type=Path, help="생략하면 split에 따른 기본 폴더에 덮어쓰기")
+    parser.add_argument("--aligned", type=Path, help="정합 실행 폴더. 생략하면 해당 split의 최신 완료 결과")
+    parser.add_argument("--out", type=Path, help="저장 경로 접두사. 실행 날짜·시간을 붙여 새 폴더 생성")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--split", choices=["all", "trainval", "test"], default="all",
                         help="test는 test.txt에 포함된 최종 평가 대상만 처리")
@@ -497,9 +499,6 @@ def main():
     if args.self_check:
         self_check()
         return
-    if args.aligned is None:
-        suffix = "_test" if args.split == "test" else ""
-        args.aligned = ROOT / f"outputs/akaze_inspection/registration{suffix}"
     if args.out is None:
         suffix = "" if args.split == "all" else f"_{args.split}"
         args.out = ROOT / f"outputs/akaze_inspection/defects{suffix}"
@@ -509,6 +508,9 @@ def main():
             or args.limit < 0 or not 0 < args.iou <= 1):
         parser.error("Invalid defect extraction options")
     try:
+        if args.aligned is None:
+            suffix = "_test" if args.split == "test" else ""
+            args.aligned = latest_run(ROOT / f"outputs/akaze_inspection/registration{suffix}")
         extract_dataset(args)
     except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
         parser.error(str(exc))
