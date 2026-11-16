@@ -1,0 +1,4 @@
+# Colab GPU 환경에서만 설치한다. 설치된 CUDA용 torch를 먼저 확인한다.
+rfdetr[train]==1.12.1
+tensorboard>=2.13
+matplotlib>=3.8

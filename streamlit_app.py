@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 import importlib
 from pathlib import Path
+import json
 
 import pandas as pd
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -183,10 +184,47 @@ def show_report(root, summary, rows, filtered, candidates, filters, issues):
     st.iframe(result["html"], height=650)
 
 
+def show_comparison():
+    folders = sorted((PROJECT_ROOT / "outputs/detector_comparison").glob("*/comparison.json"))
+    if not folders:
+        st.info("저장된 모델 비교 결과가 없습니다. 공통 평가를 먼저 실행하세요.")
+        st.code("python tools/6-3_compare_detectors.py compare")
+        return
+    path = st.sidebar.selectbox("비교 결과", folders, index=len(folders)-1, format_func=lambda p: p.parent.name)
+    try:
+        report = json.loads(path.read_text(encoding="utf-8-sig"))
+        table = pd.read_csv(path.parent / "summary.csv")
+        st.subheader("검출 방법 비교")
+        st.caption("주 지표는 test 전체 class-aware micro F1, IoU 0.3입니다. 실패 이미지도 FN에 포함됩니다.")
+        st.dataframe(table, hide_index=True, width="stretch")
+        st.caption(f"공통 처리 성공 {len(report['common_success_ids'])}장 · confidence는 val에서만 선택 · 파일 입출력 시간 제외")
+        recalls = [dict(method=method, **row) for method, result in report["methods"].items()
+                   for row in result["test_all"]["0.3"]["per_class"]]
+        st.subheader("결함 종류별 Recall")
+        st.dataframe(pd.DataFrame(recalls), hide_index=True, width="stretch")
+        st.download_button("비교 HTML 보고서 다운로드", (path.parent / "report.html").read_bytes(),
+                           file_name=f"{path.parent.name}.html", mime="text/html")
+        st.download_button("비교 CSV 다운로드", (path.parent / "summary.csv").read_bytes(),
+                           file_name=f"{path.parent.name}.csv", mime="text/csv")
+        st.caption("HTML 보고서에는 오류 예시 이미지가 포함됩니다.")
+        with st.expander("실험 환경과 설정"):
+            st.json({method: result["provenance"] for method, result in report["methods"].items()})
+        examples = report["examples"]
+        if examples:
+            st.subheader("검출 오류 예시")
+            example = st.selectbox("이미지", examples, format_func=lambda r: f"{r['method']} · {r['id']} · FP {r['fp']} / FN {r['fn']}")
+            st.image(str(path.parent / example["file"]), caption="초록색 정답 · 빨간색 예측", width="content")
+    except (OSError, ValueError, KeyError) as exc:
+        st.error(f"비교 결과를 읽을 수 없습니다. {exc}")
+
+
 def main():
     st.set_page_config(page_title="PCB AOI · 검사 결과", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<header class="app-header"><h1>PCB AOI · 검사 결과 대시보드</h1></header>', unsafe_allow_html=True)
+    if st.sidebar.radio("화면", ["검사 결과", "모델 비교"]) == "모델 비교":
+        show_comparison()
+        return
     with st.sidebar:
         st.subheader("검사 결과")
         folders = sorted(p.name for p in OUTPUT_ROOT.glob("*")
