@@ -15,6 +15,7 @@ from .widgets.compare_view import CompareView
 from .widgets.image_view import FeatureLegend, FeatureLinks, ImageView, ZoomState, render_result
 from .widgets.log_panel import LogPanel
 from .widgets.result_panel import ResultPanel
+from .widgets.window_frame import ShadowFrame
 from .worker import IndexWorker, InspectWorker, KeypointWorker, LoadWorker
 
 # 1.7 화면 상태: 배지 문구, 배지 색, [검사 시작], [중지], 진행 바(None=숨김)
@@ -40,7 +41,10 @@ class MainWindow(QMainWindow):
         # 작업 표시줄에는 프로그램 이름이 보이도록 제목은 남겨 둔다.
         self.setWindowTitle("PCB AOI")
         self.setWindowFlag(Qt.FramelessWindowHint, True)
-        self.setMinimumSize(theme.MIN_WIDTH, theme.MIN_HEIGHT)
+        # 창 둘레 그림자를 그리려고 창 배경을 투명하게 둔다(내용은 Root가 칠한다).
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        shadow = 2 * theme.WINDOW_SHADOW_MARGIN
+        self.setMinimumSize(theme.MIN_WIDTH + shadow, theme.MIN_HEIGHT + shadow)
         self.root = Path(data_root)
         self.samples, self.visible, self.reviews, self.summary, self.result = [], [], {}, {}, None
         self.worker, self.load_worker, self.index_worker, self._old_workers = None, None, None, set()
@@ -225,7 +229,9 @@ class MainWindow(QMainWindow):
         column.addWidget(top)
         column.addLayout(body, 1)
         column.addWidget(self.log)
-        self.setCentralWidget(root)
+        # 내용(root) 둘레에 그림자 여백을 둔다. 여백을 끌면 창 크기가 바뀐다.
+        self.frame = ShadowFrame(root)
+        self.setCentralWidget(self.frame)
         # 로그는 배치에 넣지 않고 화면 위로 올라오는 바텀시트로 띄운다.
         self.log.attach_sheet(root)
 
@@ -785,6 +791,8 @@ class MainWindow(QMainWindow):
             self.max_button.setIcon(QIcon(str(theme.ASSETS / ("win-restore.svg" if maximized else "win-maximize.svg"))))
             self.max_button.setToolTip("이전 크기로" if maximized else "최대화")
             self.size_grip.setVisible(not maximized)
+            # 최대화하면 화면 끝까지 채우도록 그림자 여백을 없앤다.
+            self.frame.set_shadow(not maximized)
         super().changeEvent(event)
 
     def eventFilter(self, obj, event):

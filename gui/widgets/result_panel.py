@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QSizePolicy, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
@@ -114,6 +114,8 @@ class ResultPanel(QFrame):
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setTextElideMode(Qt.ElideRight)
         self.table.itemSelectionChanged.connect(self._on_select)
+        # 포커스 테두리는 키보드(Tab)로 들어왔을 때만 보인다. 마우스로 누르면 포커스는 받되 테두리는 숨긴다.
+        self.table.installEventFilter(self)
 
         # 설정값은 자주 보지 않으므로 접어 둔다.
         self.fold = QToolButton()
@@ -185,6 +187,16 @@ class ResultPanel(QFrame):
         self.table.setColumnHidden(4, True)
         self.table.setColumnHidden(3, self.width() < NARROW_WIDTH)
         self.shortcut_box.setVisible(self.height() >= SHORTCUT_MIN_HEIGHT)
+
+    def eventFilter(self, obj, event):
+        if obj is self.table and event.type() in (QEvent.FocusIn, QEvent.FocusOut):
+            keyboard = (event.type() == QEvent.FocusIn
+                        and event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason))
+            if self.table.property("keyFocus") != keyboard:
+                self.table.setProperty("keyFocus", keyboard)
+                self.table.style().unpolish(self.table)
+                self.table.style().polish(self.table)
+        return super().eventFilter(obj, event)
 
     def set_shortcuts(self, items):
         """단축키 안내: 한 줄에 (키 · 설명) 하나씩. 두 묶음으로 나누면 좁은 패널에서 설명이 잘린다."""

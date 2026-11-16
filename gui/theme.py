@@ -66,6 +66,10 @@ FONT_LOG_FAMILY = "Consolas"
 MIN_WIDTH, MIN_HEIGHT = 1280, 720
 TOPBAR_HEIGHT = 56
 STATUSBAR_HEIGHT = 34
+WINDOW_SHADOW_MARGIN = 12    # 창 둘레 그림자 여백(px), 이 여백을 끌어 크기를 바꾼다
+WINDOW_SHADOW_ALPHA = 60    # 그림자 가장 진한 곳의 불투명도(0~255)
+WINDOW_SHADOW_OFFSET_Y = 3   # 그림자를 아래로 치우치게 하는 양(px)
+WINDOW_OUTLINE = "#C9C9C9"   # 창 외곽 1px 선
 LOG_DRAWER_HEIGHT = 180      # 바텀시트 안 로그 글 영역 높이
 LOG_SHEET_HEADER = 34        # 바텀시트 손잡이·제목 줄 높이
 LOG_SHEET_MS = 220           # 바텀시트 열기·닫기 애니메이션 시간
@@ -102,7 +106,8 @@ def _status_rules():
 QSS = f"""
 * {{ outline: none; }}
 QWidget {{ color: {TEXT}; font-size: {FONT_BODY_PT}pt; }}
-QMainWindow, QWidget#Root {{ background: {BG}; }}
+QWidget#Root {{ background: {BG}; }}
+QMainWindow {{ background: transparent; }}
 QToolTip {{ background: {TEXT}; color: #FFFFFF; border: none; padding: 5px 8px; font-size: {FONT_CAPTION_PT}pt; }}
 
 /* 상단 바 */
@@ -191,7 +196,7 @@ QToolButton#Fold:focus {{ color: {ACCENT_PURPLE}; border-color: {ACCENT_PURPLE};
 /* 표: 테두리·격자 없이 행 간격으로 구분 */
 QTableWidget {{ background: {SURFACE}; border: 2px solid transparent; border-radius: 6px; gridline-color: transparent;
     selection-background-color: {ACCENT_SOFT}; selection-color: {TEXT}; }}
-QTableWidget:focus {{ border-color: {ACCENT_PURPLE}; }}
+QTableWidget[keyFocus="true"] {{ border-color: {ACCENT_PURPLE}; }}
 QTableWidget::item {{ padding: 0 4px; border-bottom: 1px solid #F0F0F0; }}
 QTableWidget::item:hover {{ background: #FAF3F6; }}
 QTableWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}

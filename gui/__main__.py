@@ -24,6 +24,9 @@ def main():
     width = max(theme.MIN_WIDTH, min(int(screen.width() * .9), int(screen.height() * .9) * 16 // 9))
     window.resize(width, width * 9 // 16)
     window.show()
+    # 테두리 없는 창이 터미널·편집기 뒤에 열려 안 보이는 일이 없도록 맨 앞으로 올린다.
+    window.raise_()
+    window.activateWindow()
     sys.exit(app.exec())
 
 
