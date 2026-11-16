@@ -56,8 +56,8 @@ def load_classifier(path):
     metadata = json.loads(path.with_suffix(".json").read_text(encoding="utf-8-sig"))
     if metadata.get("feature_version") != FEATURE_VERSION or metadata.get("classes") != {str(k): v for k, v in CLASS_NAMES.items()}:
         raise ValueError("분류 모델의 특징 또는 클래스 정보가 현재 코드와 다릅니다")
-    if metadata.get("training_split") != "trainval":
-        raise ValueError("trainval에서 학습한 분류 모델이 필요합니다")
+    if metadata.get("training_split") not in ("train", "trainval"):
+        raise ValueError("train 또는 trainval에서 학습한 분류 모델이 필요합니다")
     model = cv2.ml.RTrees_load(str(path))
     if not model.isTrained() or model.getVarCount() != FEATURE_COUNT:
         raise ValueError("학습되지 않았거나 입력 특징 크기가 다른 분류 모델입니다")
@@ -113,6 +113,7 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "outputs/akaze_inspection/classifier/model.yml")
     parser.add_argument("--iou", type=float, default=.3)
     parser.add_argument("--self-check", action="store_true")
+    parser.add_argument("--train-list", type=Path, help="공통 데이터셋의 train_ids.txt. 지정된 ID만 학습")
     args = parser.parse_args()
     if args.self_check:
         self_check()
@@ -124,18 +125,38 @@ def main():
     if args.out.exists() or args.out.with_suffix(".json").exists():
         parser.error("모델 파일이 이미 있습니다. --out으로 새 경로를 지정하세요")
     extraction = importlib.import_module("3-3_akaze_defect_candidates")
+    requested = None
+    manifest = None
+    if args.train_list:
+        from detection_experiment import file_hash, load_manifest
+        manifest = load_manifest(args.train_list.parent)
+        requested_ids = args.train_list.read_text(encoding="utf-8-sig").split()
+        requested = set(requested_ids)
+        if len(requested) != 850 or len(requested_ids) != 850:
+            parser.error("--train-list에는 중복 없는 train ID 850개가 필요합니다")
+        common_train = {r["id"]: r for r in manifest["records"] if r["split"] == "train"}
+        if requested != set(common_train):
+            parser.error("--train-list와 manifest의 train ID가 다릅니다")
     features, targets, image_ids, ignored = [], [], [], 0
+    sample_counts = {}
     for path in sorted(args.candidates.glob("*/candidates.json")):
         result = json.loads(path.read_text(encoding="utf-8-sig"))
+        if requested is not None and result["id"] not in requested:
+            continue
         diagnosis_path = Path(result["diagnosis_path"])
         record = json.loads(diagnosis_path.read_text(encoding="utf-8-sig"))
         if not extraction.select_split([diagnosis_path], "trainval"):
             continue
         label = json.loads(Path(record["label_path"]).read_text(encoding="utf-8-sig"))
+        if requested is not None:
+            expected = common_train[result["id"]]
+            if label["H"] != expected["H"] or file_hash(Path(record["moving_path"])) != expected["image_sha256"]:
+                parser.error(f"공통 train과 RF 입력 이미지가 다릅니다 {result['id']}")
         labels = read_labels(Path(record["config"]["data"]) / label["src_label"])
         template = extraction.read_gray(Path(record["reference_path"]))
         image_path = result.get("inspection_image_path", str(diagnosis_path.parent / "aligned.png"))
         image = extraction.read_gray(Path(image_path))
+        before = len(targets)
         for candidate in result["candidates"]:
             target = training_class(candidate["bbox"], labels, args.iou)
             if target is None:
@@ -143,7 +164,11 @@ def main():
                 continue
             features.append(roi_features(template, image, candidate["bbox"]))
             targets.append(target)
-        image_ids.append(result["id"])
+        if len(targets) > before:
+            if result["id"] in sample_counts:
+                parser.error(f"학습 결과 ID 중복 {result['id']}")
+            image_ids.append(result["id"])
+            sample_counts[result["id"]] = len(targets) - before
     counts = Counter(targets)
     missing = [CLASS_NAMES[cls] for cls in range(1, 7) if not counts[cls]]
     if missing:
@@ -158,7 +183,12 @@ def main():
     if not model.train(samples, cv2.ml.ROW_SAMPLE, responses):
         raise RuntimeError("ROI 분류 모델 학습에 실패했습니다")
     metadata = dict(feature_version=FEATURE_VERSION, classes=CLASS_NAMES,
-                    training_split="trainval", training_ids=image_ids, sample_count=len(targets),
+                    training_split="train" if requested is not None else "trainval",
+                    requested_training_ids=sorted(requested) if requested is not None else None,
+                    training_ids=image_ids, sample_count=len(targets),
+                    per_image_sample_counts=sample_counts,
+                    dataset_hash=manifest["dataset_hash"] if manifest else None,
+                    split_hash=manifest["split_hash"] if manifest else None,
                     class_counts={CLASS_NAMES[cls]: counts[cls] for cls in CLASS_NAMES},
                     ambiguous_ignored=ignored, iou_threshold=args.iou,
                     candidates_root=str(args.candidates.resolve()),

@@ -40,7 +40,9 @@ python tools/3-3_akaze_defect_candidates.py --self-check
 """
 
 import argparse
+from time import perf_counter
 import csv
+import hashlib
 import importlib
 import json
 import sys
@@ -417,6 +419,7 @@ def extract_dataset(args):
     if not paths:
         raise ValueError("정합 진단 JSON이 없습니다")
     classifier = load_classifier(args.classifier) if args.classifier else None
+    classifier_hash = hashlib.sha256(args.classifier.read_bytes()).hexdigest() if args.classifier else None
     reviews = {}
     review_path = args.aligned / "manual_reviews.csv"
     if review_path.exists():
@@ -445,12 +448,15 @@ def extract_dataset(args):
                     raise ValueError("템플릿(temp) 기준 정합만 지원합니다")
                 template, aligned, valid, image_path, source = load_defect_inputs(record, path.parent)
                 result.update(inspection_image_path=image_path, inspection_source=source)
+                started = perf_counter()
                 diff, mask, overlay, candidates = detect_defects(template, aligned, valid, args, classifier)
+                result["processing_ms"] = (perf_counter() - started) * 1000
                 sample = args.out / result["id"]
                 sample.mkdir(exist_ok=True)
                 for name, image in [("diff", diff), ("mask", mask), ("overlay", overlay)]:
                     write_png(sample / f"{name}.png", image)
                 result.update(status="processed", candidate_count=len(candidates), candidates=candidates,
+                              classification_model_sha256=classifier_hash,
                               classification_model=str(args.classifier.resolve()) if args.classifier else None)
                 (sample / "candidates.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 for candidate in candidates:

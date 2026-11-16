@@ -12,6 +12,7 @@ import importlib
 import json
 import math
 import platform
+from time import perf_counter
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -284,6 +285,7 @@ def diagnose_main(args, best):
                 record.update(moving_path=str(mp.resolve()), reference_path=str(rp.resolve()))
                 moving, reference = imread_gray(mp), imread_gray(rp)
                 test_image = imread_gray(args.data / label["src_test"])
+                started = perf_counter()
                 diagnosis, state = diagnose(moving, reference, detector, args)
                 record.update(diagnosis)
                 if state["matrix"] is not None:
@@ -297,6 +299,7 @@ def diagnose_main(args, best):
                         record["local"] = local_summary(shifts)
                     state.update(aligned=aligned, valid=valid)
                 apply_white_policy(record, test_image)
+                record["processing_ms"] = (perf_counter() - started) * 1000
             except (OSError, ValueError, KeyError, cv2.error) as exc:
                 record.update(status="failed", reason="input_error", error=str(exc))
             if record["status"] in ("ok", "failed", "review"):
