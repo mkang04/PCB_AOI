@@ -2,15 +2,20 @@
 
 import csv
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# 실행 시각별 결과 폴더 고르기는 3-x 스크립트와 같은 tools/run_paths.py를 쓴다.
+sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+import run_paths  # noqa: E402
 DEFAULT_DATA_ROOT = PROJECT_ROOT / "dataset"
 OUTPUT_DIR = PROJECT_ROOT / "outputs" / "dashboard"
 
 REGISTRATION_DIR = Path("akaze_inspection/registration_test")
 DEFECTS_DIR = Path("akaze_inspection/defects_test_classified")
+DEFECTS_RUN_BASE = Path("akaze_inspection/defects_test")   # 3-3 --split test 실행별 폴더 이름의 앞부분
 CLASSIFIER_PATH = Path("akaze_inspection/classifier/model.yml")
 COMPARE_CSV = Path("akaze_failure_compare.csv")
 BEST_JSON = Path("akaze_inspection/comparison/best.json")
@@ -86,9 +91,30 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+def _latest_run(base):
+    # 3-2·3-3은 실행마다 '<이름>_YYYYMMDD_HHMMSS_ffffff' 폴더를 새로 만든다(tools/run_paths.py).
+    # 그중 가장 최근에 끝난 실행을 고르고, 없으면 None.
+    try:
+        found = run_paths.latest_run(base)
+    except OSError:
+        return None
+    return found if found != Path(base) else None
+
+
+def registration_dir(root):
+    """test 정합 결과 폴더: 실행 시각별 최신 완료 결과 → 없으면 고정 폴더(registration_test)."""
+    base = Path(root) / REGISTRATION_DIR
+    return _latest_run(base) or base
+
+
+def defects_dir(root):
+    """test 결함 추출 결과 폴더: 실행 시각별 최신 완료 결과(defects_test_…) → 없으면 분류 결과 고정 폴더."""
+    return _latest_run(Path(root) / DEFECTS_RUN_BASE) or Path(root) / DEFECTS_DIR
+
+
 def list_samples(root):
     samples = []
-    base = Path(root) / REGISTRATION_DIR
+    base = registration_dir(root)
     for status in STATUS_ORDER:
         folder = base / status
         if folder.is_dir():
@@ -97,7 +123,7 @@ def list_samples(root):
 
 
 def read_reviews(root):
-    path = Path(root) / REGISTRATION_DIR / "manual_reviews.csv"
+    path = registration_dir(root) / "manual_reviews.csv"
     if not path.is_file():
         return {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
@@ -128,7 +154,7 @@ def gt_label_path(record):
 
 
 def stored_defects(root, sample_id):
-    path = Path(root) / DEFECTS_DIR / sample_id / "candidates.json"
+    path = defects_dir(root) / sample_id / "candidates.json"
     if not path.is_file():
         return None
     result = read_json(path)

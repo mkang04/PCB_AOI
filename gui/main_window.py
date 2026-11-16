@@ -364,12 +364,15 @@ class MainWindow(QMainWindow):
         if not self.samples:
             self.visible = []
             self.combo.clear()
-            self.log.add("오류", f"정합 결과가 없습니다: {self.root / data.REGISTRATION_DIR}")
+            self.log.add("오류", f"정합 결과가 없습니다: {data.registration_dir(self.root)}")
             self.set_state("error")
             return
         counts = {s: sum(x.status == s for x in self.samples) for s in data.STATUS_ORDER}
         self.log.add("로드", f"데이터 폴더 {self.root.name} · 검사 이미지 {len(self.samples)}장 "
                             f"(정합 양호 {counts['ok']} · 검토 필요 {counts['review']} · 정합 실패 {counts['failed']})")
+        # 어느 실행 결과를 읽는지 남긴다(3-2·3-3은 실행마다 날짜·시간 폴더를 새로 만든다).
+        self.log.add("로드", f"정합 결과 {data.registration_dir(self.root).name} · "
+                            f"결함 결과 {data.defects_dir(self.root).name}")
         self.apply_filter()
         # 필터용 집계는 백그라운드에서 한다.
         if self.index_worker and self.index_worker.isRunning():
