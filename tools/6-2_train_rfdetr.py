@@ -112,7 +112,7 @@ def save_curves(attempt):
         rows = list(csv.DictReader(handle))
     figure, axes = plt.subplots(1, 2, figsize=(12, 4))
     for axis, fragment, title in zip(axes, ("loss", "mAP"), ("Loss", "Validation mAP")):
-        keys = sorted({key for row in rows for key in row if fragment in key and ("epoch" in key or key.startswith("val/"))})
+        keys = sorted({key for row in rows for key in row if fragment in key and ("epoch" in key or key.startswith(("train/", "val/")))})
         for key in keys:
             points = [(float(row.get("epoch") or 0), float(row[key])) for row in rows if row.get(key)]
             if points:
@@ -168,6 +168,9 @@ def predict(args):
             detections = model.predict(image, threshold=.05)
             boxes = []
             for bbox, cls, score in zip(detections.xyxy, detections.class_id, detections.confidence):
+                # 마지막 no-object 슬롯을 결함 결과에서 제외한다.
+                if int(cls) == len(CLASS_NAMES):
+                    continue
                 bbox = np.clip(bbox, [0, 0, 0, 0], [record["width"], record["height"], record["width"], record["height"]]).tolist()
                 if bbox[0] < bbox[2] and bbox[1] < bbox[3]:
                     boxes.append(dict(bbox=bbox, class_id=int(cls), score=float(score)))

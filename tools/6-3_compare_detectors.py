@@ -17,7 +17,8 @@ import sys
 from PIL import Image
 
 from detection_experiment import (CLASS_NAMES, DATASET, ROOT, file_hash, hardware, load_manifest,
-    prediction_bundle, read_json, save_predictions, transform_box, validate_predictions, write_json)
+    prediction_bundle, read_json, save_predictions, transform_box, validate_predictions,
+    verify_compatible_manifest, write_json)
 from run_paths import create_run_directory, latest_run
 
 evaluation = importlib.import_module("3-3_akaze_defect_candidates")
@@ -155,13 +156,21 @@ def report_html(comparison, flat_rows, output):
     (output / "report.html").write_text(content, encoding="utf-8")
 
 
-def compare(dataset, paths, output_base):
+def compare(dataset, paths, output_base, compatible_manifests=()):
     manifest = load_manifest(dataset)
+    manifests = {manifest["dataset_hash"]: manifest}
+    for path in compatible_manifests:
+        other = read_json(path)
+        verify_compatible_manifest(dataset, manifest, other)
+        manifests[other["dataset_hash"]] = other
     bundles = [read_json(path) for path in paths]
     if len({b["method"] for b in bundles}) != len(bundles) or len(bundles) < 2:
         raise ValueError("서로 다른 검출 방법의 결과를 2개 이상 지정하세요")
     for bundle in bundles:
-        validate_predictions(bundle, manifest)
+        matching = manifests.get(bundle["dataset_hash"])
+        if matching is None:
+            raise ValueError("데이터셋 해시가 다릅니다. 해당 데이터의 manifest.json을 --compatible-manifests로 지정하세요")
+        validate_predictions(bundle, matching)
     records = {r["id"]: r for r in manifest["records"]}
     test_ids = {key for key, r in records.items() if r["split"] == "test"}
     common = set(test_ids)
@@ -170,6 +179,7 @@ def compare(dataset, paths, output_base):
     output, started = create_run_directory(output_base)
     (output / "examples").mkdir()
     comparison = dict(schema_version=1, started_at=started, dataset_hash=manifest["dataset_hash"],
+        verified_dataset_hashes=sorted(manifests),
         split_hash=manifest["split_hash"], class_names=CLASS_NAMES, common_success_ids=sorted(common), methods={}, examples=[])
     flat, image_rows = [], []
     for bundle, source in zip(bundles, paths):
@@ -222,6 +232,8 @@ def main():
     parser.add_argument("command", choices=["rf", "compare", "import-rf"])
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--predictions", type=Path, nargs="+")
+    parser.add_argument("--compatible-manifests", type=Path, nargs="+", default=[],
+                        help="라벨 줄바꿈 차이를 검증할 다른 환경의 manifest.json")
     parser.add_argument("--sources", type=Path, nargs="+")
     parser.add_argument("--model", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "outputs/detector_comparison/comparison")
@@ -244,7 +256,7 @@ def main():
             if not rf or not detr:
                 parser.error("먼저 rf와 RF-DETR predict를 실행하거나 --predictions로 결과 파일들을 지정하세요")
             paths = [rf[-1], detr[-1]]
-        compare(args.dataset, paths, args.output)
+        compare(args.dataset, paths, args.output, args.compatible_manifests)
 
 
 if __name__ == "__main__":

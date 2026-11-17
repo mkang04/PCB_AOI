@@ -177,6 +177,16 @@ python tools/6-3_compare_detectors.py compare --predictions outputs/rf_compariso
 
 ## 7. 코드 검증
 
+### Windows·Colab 라벨 줄바꿈 차이
+
+이미지와 GT 내용이 같아도 Windows CRLF와 Colab LF의 라벨 파일 해시가 다를 수 있다. 다른 환경에서 사용한 `manifest.json`을 함께 받아 다음 옵션을 추가한다.
+
+```powershell
+python tools/6-3_compare_detectors.py compare --predictions rf_predictions.json yolo_predictions.json rfdetr_predictions.json --compatible-manifests manifest_colab.json
+```
+
+각 예측 JSON과 manifest 파일은 실제 경로로 지정한다. 코드는 이미지 해시·클래스·split·H·GT 좌표·상대 경로 일치를 확인하고 라벨 파일의 차이가 LF/CRLF에 한정되는지 로컬 파일로 검증한다. 원본 예측 파일의 해시는 보존하며 승인된 데이터셋 해시들을 `comparison.json`의 `verified_dataset_hashes`에 기록한다. 내용이 다르면 비교를 중단한다. 로컬 공통 데이터셋의 기본 경로가 다르면 `--dataset`도 지정한다.
+
 ```powershell
 python tools/check_detector_comparison.py
 python tools/3-3-2_akaze_roi_classifier.py --self-check

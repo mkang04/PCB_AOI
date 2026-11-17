@@ -104,6 +104,26 @@ def load_manifest(dataset, verify_files=True):
     return manifest
 
 
+def verify_compatible_manifest(dataset, manifest, other):
+    """라벨 줄바꿈만 다른 manifest를 로컬 실파일과 대조한다."""
+    for key in ("split_hash", "coordinate_space", "class_names"):
+        if other[key] != manifest[key]:
+            raise ValueError(f"호환 manifest의 {key}가 다릅니다")
+    if digest(other["records"]) != other["dataset_hash"]:
+        raise ValueError("호환 manifest의 데이터셋 해시가 유효하지 않습니다")
+    if len(other["records"]) != len(manifest["records"]):
+        raise ValueError("호환 manifest의 이미지 개수가 다릅니다")
+    for local, remote in zip(manifest["records"], other["records"]):
+        if {k: v for k, v in local.items() if k != "label_sha256"} != {
+                k: v for k, v in remote.items() if k != "label_sha256"}:
+            raise ValueError(f"이미지·GT·H 또는 split이 다릅니다 {local['id']}")
+        data = (Path(dataset) / local["label"]).read_bytes().replace(b"\r\n", b"\n")
+        hashes = {hashlib.sha256(data).hexdigest(),
+                  hashlib.sha256(data.replace(b"\n", b"\r\n")).hexdigest()}
+        if remote["label_sha256"] not in hashes:
+            raise ValueError(f"줄바꿈 이외의 라벨 차이가 있습니다 {local['id']}")
+
+
 def hardware():
     return dict(platform=platform.platform(), cpu=platform.processor(), python=platform.python_version(),
                 opencv=cv2.__version__, timing="preprocess+inference+postprocess, file I/O excluded")

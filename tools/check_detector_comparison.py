@@ -9,7 +9,8 @@ import numpy as np
 from PIL import Image
 
 from detection_experiment import (CLASS_NAMES, digest, file_hash, load_manifest, prediction_bundle,
-    read_json, read_yolo, save_predictions, transform_box, validate_predictions, write_json)
+    read_json, read_yolo, save_predictions, transform_box, validate_predictions,
+    verify_compatible_manifest, write_json)
 
 comparison = importlib.import_module("6-3_compare_detectors")
 training = importlib.import_module("6-2_train_rfdetr")
@@ -144,12 +145,99 @@ def check_dashboard(root, output):
     assert len(app.dataframe) == 2 and len(app.selectbox) == 2
 
 
+def check_predict_background(root):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import sys
+
+    dataset = root / "predict_test"
+    dataset.mkdir()
+    manifest = fixture(dataset)
+    run = dataset / "model"
+    run.mkdir()
+    weights = run / "best.pth"
+    weights.write_bytes(b"mock weights")
+    write_json(run / "summary.json", dict(dataset_hash=manifest["dataset_hash"], epochs=100,
+        best_checkpoint="best.pth", best_sha256=file_hash(weights)))
+    class Model:
+        class_names = CLASS_NAMES
+
+        def predict(self, image, threshold):
+            return SimpleNamespace(xyxy=np.array([[10, 10, 30, 30], [1, 1, 5, 5]]),
+                class_id=np.array([0, 6]), confidence=np.array([.8, .9]))
+
+    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    rfdetr = SimpleNamespace(RFDETR=SimpleNamespace(from_checkpoint=lambda *args, **kwargs: Model()))
+    args = SimpleNamespace(dataset=dataset, run=run, runs=dataset / "runs")
+    with patch.dict(sys.modules, torch=torch, rfdetr=rfdetr), patch.object(training, "version", return_value="1.12.1"):
+        training.predict(args)
+    output = next(args.runs.glob("predictions_*/predictions.json"))
+    bundle = read_json(output)
+    validate_predictions(bundle, manifest)
+    assert len(bundle["images"]) == 4
+    assert all(r["status"] == "ok" and len(r["predictions"]) == 1 and
+               r["predictions"][0]["class_id"] == 0 for r in bundle["images"])
+
+
+def check_curves(root):
+    from unittest.mock import patch
+    import matplotlib.pyplot as plt
+
+    attempt = root / "curves"
+    attempt.mkdir()
+    (attempt / "metrics.csv").write_text(
+        "epoch,train/loss,val/mAP_50_95\n0,2.0,\n0,,0.5\n1,0,\n1,,0.7\n", encoding="utf-8")
+    with patch.object(plt, "close"):
+        training.save_curves(attempt)
+        figure = plt.gcf()
+        assert len(figure.axes[0].lines) == len(figure.axes[1].lines) == 1
+        assert list(figure.axes[0].lines[0].get_ydata()) == [2.0, 0.0]
+        assert list(figure.axes[1].lines[0].get_ydata()) == [.5, .7]
+        assert (attempt / "learning_curves.png").stat().st_size > 0
+    plt.close(figure)
+
+
+def check_manifest_line_endings(root):
+    import hashlib
+
+    dataset = root / "line_endings"
+    dataset.mkdir()
+    manifest = fixture(dataset)
+    other = deepcopy(manifest)
+    for record in other["records"]:
+        raw = (dataset / record["label"]).read_bytes().replace(b"\r\n", b"\n")
+        record["label_sha256"] = hashlib.sha256(raw).hexdigest()
+    other["dataset_hash"] = digest(other["records"])
+    verify_compatible_manifest(dataset, manifest, other)
+    windows = deepcopy(other)
+    for record in windows["records"]:
+        raw = (dataset / record["label"]).read_bytes().replace(b"\r\n", b"\n")
+        record["label_sha256"] = hashlib.sha256(raw.replace(b"\n", b"\r\n")).hexdigest()
+    windows["dataset_hash"] = digest(windows["records"])
+    verify_compatible_manifest(dataset, manifest, windows)
+    broken = deepcopy(other)
+    broken["records"][0]["label_sha256"] = "0" * 64
+    broken["dataset_hash"] = digest(broken["records"])
+    rejects(verify_compatible_manifest, dataset, manifest, broken)
+    broken = deepcopy(other)
+    broken["records"][0]["truth"][0]["bbox"][0] += 1
+    broken["dataset_hash"] = digest(broken["records"])
+    rejects(verify_compatible_manifest, dataset, manifest, broken)
+    broken = deepcopy(other)
+    broken["records"][0]["image_sha256"] = "0" * 64
+    broken["dataset_hash"] = digest(broken["records"])
+    rejects(verify_compatible_manifest, dataset, manifest, broken)
+
+
 def main():
     check_geometry()
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         output = check_results(root)
         check_oom(root)
+        check_predict_background(root)
+        check_curves(root)
+        check_manifest_line_endings(root)
         check_dashboard(root, output)
     print("좌표 변환·클래스·중복·실패 FN·임계값·보고서·OOM 재개 검사 통과")
 
