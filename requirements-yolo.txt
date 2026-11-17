@@ -1,0 +1,3 @@
+# Colab GPU 환경에서만 설치한다. torch는 Colab에 설치된 CUDA용 버전을 그대로 사용한다.
+# YOLO11 가중치(yolo11s.pt)는 ultralytics 8.3.0 이상이 필요하다. 설치된 버전은 실행마다 기록된다.
+ultralytics>=8.3.0

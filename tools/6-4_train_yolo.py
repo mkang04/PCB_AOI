@@ -1,0 +1,163 @@
+"""YOLO 학습 및 공통 val/test 검출 결과 저장.
+
+6-2_train_rfdetr.py와 같은 공통 데이터셋(DeepPCB-warped-detection)과 결과 형식을 사용한다.
+
+python tools/6-4_train_yolo.py train --smoke
+python tools/6-4_train_yolo.py train
+python tools/6-4_train_yolo.py predict
+"""
+
+import argparse
+from importlib.metadata import distributions, version
+from pathlib import Path
+from time import perf_counter
+
+import cv2
+import numpy as np
+
+from detection_experiment import (CLASS_NAMES, DATASET, ROOT, file_hash, hardware, load_manifest,
+                                  prediction_bundle, read_json, save_predictions, write_json)
+from run_paths import create_run_directory
+
+MINIMUM_SCORE = .05
+
+
+def gpu_info(torch):
+    return {**hardware(), "gpu": torch.cuda.get_device_name(0),
+            "vram_bytes": torch.cuda.get_device_properties(0).total_memory,
+            "torch": torch.__version__, "cuda": torch.version.cuda}
+
+
+def train(args):
+    import torch
+    from ultralytics import YOLO
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU가 없습니다. Colab에서 T4 GPU 런타임을 선택하세요")
+    manifest = load_manifest(args.dataset)
+    epochs = 1 if args.smoke else args.epochs
+    if args.resume:
+        # 중단된 학습 재개: <run>/train/weights/last.pt
+        if args.resume.name != "last.pt" or not args.resume.is_file():
+            raise ValueError("재개에는 weights/last.pt 경로가 필요합니다")
+        run = args.resume.resolve().parents[2]
+        metadata = read_json(run / "experiment.json")
+        if metadata["dataset_hash"] != manifest["dataset_hash"]:
+            raise ValueError("재개할 학습과 데이터셋이 다릅니다")
+        if (run / "summary.json").exists():
+            raise ValueError("이미 완료된 학습입니다. 새 학습 명령을 실행하세요")
+        print(f"학습 재개 {run}", flush=True)
+        results = YOLO(str(args.resume)).train(resume=True)
+    else:
+        run, started = create_run_directory(args.runs / ("smoke" if args.smoke else "yolo"))
+        # 비교 조건: train으로 학습, val로 best 선택(Ultralytics fitness), test는 학습 중 사용하지 않음
+        config = dict(data=str((args.dataset / "data.yaml").resolve()), epochs=epochs, imgsz=640,
+                      batch=args.batch, seed=42, deterministic=True, patience=15, device=0, workers=2,
+                      amp=True, project=str(run.resolve()), name="train", exist_ok=False,
+                      save_period=10, plots=True, val=True)
+        metadata = dict(started_at=started, model=args.model, resolution=640, epochs=epochs, seed=42,
+                        dataset_hash=manifest["dataset_hash"], split_hash=manifest["split_hash"],
+                        class_names=CLASS_NAMES, hardware=gpu_info(torch),
+                        ultralytics=version("ultralytics"), config=config)
+        write_json(run / "experiment.json", metadata)
+        (run / "packages.txt").write_text("\n".join(sorted(f"{d.metadata['Name']}=={d.version}" for d in distributions())), encoding="utf-8")
+        print(f"학습 저장 경로 {run}", flush=True)
+        results = YOLO(args.model).train(**config)
+    best = run / "train/weights/best.pt"
+    if not best.is_file():
+        raise RuntimeError(f"학습은 종료됐지만 best.pt가 없습니다 {best}")
+    write_json(run / "summary.json", dict(**metadata, best_checkpoint=str(best.relative_to(run)),
+        best_sha256=file_hash(best), val_metrics=getattr(results, "results_dict", None), status="complete"))
+    print(f"학습 완료 {best}", flush=True)
+
+
+def select_run(runs):
+    completed = sorted(p for p in runs.glob("yolo_*") if (p / "summary.json").is_file())
+    if not completed:
+        raise FileNotFoundError("완료된 본 학습이 없습니다. train 명령부터 실행하세요")
+    return completed[-1]
+
+
+def read_image(path):
+    # 회색조 PNG를 YOLO 입력용 3채널 BGR로 읽는다(파일 읽기는 처리 시간에서 제외).
+    image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError(f"이미지를 읽지 못했습니다 {path}")
+    return image
+
+
+def predict(args):
+    import torch
+    from ultralytics import YOLO
+
+    manifest = load_manifest(args.dataset)
+    run = args.run or select_run(args.runs)
+    metadata = read_json(run / "summary.json")
+    if metadata["dataset_hash"] != manifest["dataset_hash"] or metadata["epochs"] == 1:
+        raise ValueError("본 학습과 데이터셋이 다릅니다. smoke 모델은 본 비교에 사용하지 않습니다")
+    weights = run / metadata["best_checkpoint"]
+    if file_hash(weights) != metadata["best_sha256"]:
+        raise ValueError("학습 완료 후 체크포인트가 변경됐습니다")
+    device = 0 if torch.cuda.is_available() else "cpu"
+    model = YOLO(str(weights))
+    if [model.names[i] for i in sorted(model.names)] != CLASS_NAMES:
+        raise ValueError(f"모델 클래스 순서가 다릅니다 {model.names}")
+    options = dict(conf=MINIMUM_SCORE, imgsz=640, device=device, verbose=False)
+    records = [r for r in manifest["records"] if r["split"] in ("val", "test")]
+    # 초기 CUDA 준비 비용은 처리 시간에서 제외한다.
+    model.predict(read_image(args.dataset / records[0]["image"]), **options)
+    images = []
+    for index, record in enumerate(records):
+        result = dict(id=record["id"], split=record["split"], status="ok", predictions=[], time_ms=None, error=None)
+        try:
+            image = read_image(args.dataset / record["image"])
+            if device == 0:
+                torch.cuda.synchronize()
+            started = perf_counter()
+            detection = model.predict(image, **options)[0].boxes
+            boxes = []
+            limit = [record["width"], record["height"], record["width"], record["height"]]
+            for bbox, cls, score in zip(detection.xyxy.cpu().numpy(), detection.cls.cpu().numpy(),
+                                        detection.conf.cpu().numpy()):
+                bbox = np.clip(bbox, 0, limit).tolist()
+                if bbox[0] < bbox[2] and bbox[1] < bbox[3]:
+                    boxes.append(dict(bbox=bbox, class_id=int(cls), score=float(score)))
+            if device == 0:
+                torch.cuda.synchronize()
+            result.update(predictions=boxes, time_ms=(perf_counter()-started)*1000)
+        except (OSError, ValueError, RuntimeError) as exc:
+            result.update(status="failed", error=str(exc))
+            if device == 0:
+                torch.cuda.empty_cache()
+        images.append(result)
+        if (index+1) % 50 == 0:
+            print(f"검출 {index+1}/{len(records)}", flush=True)
+    output, _ = create_run_directory(args.runs / "predictions")
+    provenance = dict(model=metadata["model"], training=metadata, weights_sha256=file_hash(weights),
+        minimum_score=MINIMUM_SCORE, ultralytics=version("ultralytics"),
+        hardware={**hardware(), "device": "cuda" if device == 0 else "cpu",
+                  "gpu": torch.cuda.get_device_name(0) if device == 0 else None})
+    bundle = prediction_bundle(manifest, "yolo", images, provenance)
+    save_predictions(output, bundle, manifest)
+    print(f"예측 저장 완료 {output}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["train", "predict"])
+    parser.add_argument("--dataset", type=Path, default=DATASET)
+    parser.add_argument("--runs", type=Path, default=ROOT / "outputs/yolo")
+    parser.add_argument("--model", default="yolo11s.pt", help="사전학습 가중치. 기본 YOLO11 Small")
+    parser.add_argument("--epochs", type=int, default=100)
+    parser.add_argument("--batch", type=int, default=16, help="GPU 메모리 부족 시 8 또는 4로 낮춘다")
+    parser.add_argument("--smoke", action="store_true", help="1 epoch 동작 확인. 비교에는 사용하지 않음")
+    parser.add_argument("--resume", type=Path, help="중단된 학습의 train/weights/last.pt")
+    parser.add_argument("--run", type=Path, help="검출에 사용할 학습 폴더. 생략하면 최신 본 학습")
+    args = parser.parse_args()
+    if args.command == "predict" and (args.resume or args.smoke):
+        parser.error("--resume과 --smoke는 train에서 사용합니다")
+    (train if args.command == "train" else predict)(args)
+
+
+if __name__ == "__main__":
+    main()
