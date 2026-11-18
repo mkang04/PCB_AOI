@@ -146,7 +146,7 @@ def validate_predictions(bundle, manifest):
     records = {r["id"]: r for r in manifest["records"] if r["split"] in ("val", "test")}
     images = bundle["images"]
     if len(images) != len(records) or {r["id"] for r in images} != set(records):
-        raise ValueError("결과에는 중복 없이 val 150장과 test 500장 모두가 필요합니다")
+        raise ValueError(f"결과에는 중복 없이 공통 데이터셋의 val·test {len(records)}장 모두가 필요합니다")
     for image in images:
         record = records[image["id"]]
         if image["split"] != record["split"] or image["status"] not in ("ok", "failed"):
