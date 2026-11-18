@@ -48,9 +48,10 @@ def prepare(src, warped, split_csv, output):
     ids = [Path(r["file"]).stem for r in splits]
     counts = Counter(r["split"] for r in splits)
     if len(ids) != len(set(ids)) or set(ids) != set(originals):
-        raise ValueError("split CSV가 공식 1500장과 다르거나 ID가 중복됩니다")
-    if counts != Counter(train=850, val=150, test=500):
-        raise ValueError(f"850/150/500 split이 필요합니다 {dict(counts)}")
+        raise ValueError(f"split CSV가 공식 목록 {len(originals)}장과 다르거나 ID가 중복됩니다")
+    # 팀 데이터셋 기준(spec_version 2)은 짝이 안 맞는 쌍을 뺀 1,499쌍(test 499)이므로 test 수는 공식 목록에서 가져온다
+    if counts != Counter(train=850, val=150, test=len(test_ids)):
+        raise ValueError(f"train 850 / val 150 / test {len(test_ids)} split이 필요합니다 {dict(counts)}")
     if {Path(r["file"]).stem for r in splits if r["split"] == "test"} != test_ids:
         raise ValueError("공식 test와 CSV test가 다릅니다")
     output.parent.mkdir(parents=True, exist_ok=True)
