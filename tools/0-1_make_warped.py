@@ -6,6 +6,10 @@
 - H는 H[2][2] = 1 로 정규화해서 행 순서(3x3 리스트)로 저장한다.
 - 시드는 쌍 ID에서 만든다 (seed = int(id)). 누가 언제 돌려도 같은 결과가 나온다.
 - 템플릿은 건드리지 않는다. 한 쌍에 H는 하나다.
+- spec_version 2: 원근(모서리 흔들기)은 0으로 고정한다. 회전·크기·이동만 준다.
+  (회전·크기·이동 값은 spec 1과 같은 시드·같은 순서로 뽑으므로 spec 1과 동일하다.)
+- 데이터셋 기준: 짝이 안 맞는 44000020, 90100034를 지운 1,499쌍
+  (trainval 1,000 + test 499). 목록에 있어도 temp/test/라벨 중 하나라도 없으면 건너뛴다.
 
 출력
   <out>/images/{id}_test_warp.png   틀어진 test 이미지 (PNG, 무손실)
@@ -26,7 +30,7 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
 DEFAULT_OUT = PROJECT_ROOT / "dataset" / "warped"
-SPEC_VERSION = 1
+SPEC_VERSION = 2
 
 INTERP = {"nearest": cv2.INTER_NEAREST, "linear": cv2.INTER_LINEAR}
 
@@ -72,9 +76,14 @@ def random_homography(rng, w, h, args):
     sim[1, 2] += ty
 
     # 원근: 네 모서리를 각각 최대 persp 픽셀씩 무작위로 이동
-    corners = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
-    jitter = np.round(rng.uniform(-args.max_persp, args.max_persp, size=(4, 2)), 4)
-    persp = cv2.getPerspectiveTransform(corners, (corners + jitter).astype(np.float32))
+    # max_persp = 0(기본값)이면 원근 없이 0으로 저장하고, H는 닮음 변환만 남는다.
+    if args.max_persp > 0:
+        corners = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+        jitter = np.round(rng.uniform(-args.max_persp, args.max_persp, size=(4, 2)), 4)
+        persp = cv2.getPerspectiveTransform(corners, (corners + jitter).astype(np.float32))
+    else:
+        jitter = np.zeros((4, 2))
+        persp = np.eye(3)
 
     H = persp @ sim
     H = H / H[2, 2]
@@ -96,11 +105,11 @@ def main():
     ap.add_argument("--list", type=Path, nargs="*",
                     help="처리할 목록 파일(trainval.txt 형식). 없으면 trainval+test 전체")
     ap.add_argument("--limit", type=int, default=0, help="앞에서 N쌍만 처리 (0 = 전부)")
-    # 아래 기본값은 팀 합의값(spec_version 1). 두 사람 모두 옵션 없이 기본값으로 실행한다.
+    # 아래 기본값은 팀 합의값(spec_version 2). 두 사람 모두 옵션 없이 기본값으로 실행한다.
     ap.add_argument("--max-angle", type=float, default=5.0, help="회전 범위 ±도")
     ap.add_argument("--max-scale", type=float, default=0.05, help="크기 범위 ±비율 (0.05 = ±5%%)")
     ap.add_argument("--max-shift", type=float, default=20.0, help="이동 범위 ±픽셀")
-    ap.add_argument("--max-persp", type=float, default=8.0, help="모서리 흔들기 ±픽셀")
+    ap.add_argument("--max-persp", type=float, default=0.0, help="모서리 흔들기 ±픽셀 (0 = 원근 없음)")
     ap.add_argument("--interp", choices=INTERP, default="nearest", help="보간 방법")
     ap.add_argument("--border", type=int, default=255, help="빈 영역 채우는 값 (255 = 기판 흰색)")
     ap.add_argument("--author", default="", help="생성한 사람 이름")
@@ -116,6 +125,15 @@ def main():
         items = [it for p in args.list for it in read_list(p)]
     else:
         items = read_list(args.data / "trainval.txt") + read_list(args.data / "test.txt")
+    # 현재 데이터셋 기준: temp/test/라벨이 모두 있는 쌍만 처리한다.
+    missing = [
+        pair for pair, label in items
+        if not all((args.data / p).exists() for p in (
+            pair.replace(".jpg", "_temp.jpg"), pair.replace(".jpg", "_test.jpg"), label))
+    ]
+    if missing:
+        print(f"건너뜀(파일 없음) {len(missing)}쌍: {', '.join(Path(p).stem for p in missing)}")
+        items = [it for it in items if it[0] not in set(missing)]
     if args.limit:
         items = items[: args.limit]
 
