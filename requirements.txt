@@ -10,13 +10,14 @@ torchvision>=0.17
 ultralytics>=8.3
 
 # Image processing
-opencv-python>=4.8
+# Pinned so tools/0-1_make_warped.py gives identical outputs (see tools/0-1_warped_checksums.sha256)
+opencv-python==5.0.0.93
 # tools/1-1_akaze_register.py uses cv2.xfeatures2d (OpenCV 5.0+), keep same version as opencv-python
-opencv-contrib-python>=5.0
+opencv-contrib-python==5.0.0.93
 pillow>=10.0
 
 # Data handling / analysis
-numpy>=1.26
+numpy==2.4.6
 pandas>=2.0
 scikit-learn>=1.3
 pyyaml>=6.0
