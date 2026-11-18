@@ -31,3 +31,6 @@ desktop.ini
 .agents/
 .claude/skills/impeccable
 skills-lock.json
+
+# graphify 지식 그래프 출력물 (로컬 생성, 공유 안 함)
+graphify-out/
