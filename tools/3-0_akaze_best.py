@@ -1,4 +1,4 @@
-"""trainval.txt의 영상으로 AKAZE 8개 조합만 비교해 최우수 설정을 저장한다.
+"""trainval.txt의 영상으로 AKAZE 8개 조합만 비교해 최우수 조합 설정을 저장한다.
 
 실행: python tools/3-0_akaze_best.py
 출력: outputs/akaze_inspection/comparison/{comparison.csv,best.json}
@@ -171,7 +171,7 @@ def main():
     parser.add_argument("--reference", choices=["temp"], default="temp")
     parser.add_argument("--nfeatures", type=int, default=3000)
     parser.add_argument("--threshold", type=float, default=.001)
-    parser.add_argument("--ratio", type=float, default=.75)
+    parser.add_argument("--ratio", type=float, default=.80)
     parser.add_argument("--ransac", type=float, default=3.)
     parser.add_argument("--cycle-threshold", type=float, default=3.)
     parser.add_argument("--self-check", action="store_true")
