@@ -171,7 +171,7 @@ def main():
     parser.add_argument("--reference", choices=["temp"], default="temp")
     parser.add_argument("--nfeatures", type=int, default=3000)
     parser.add_argument("--threshold", type=float, default=.001)
-    parser.add_argument("--ratio", type=float, default=.75)
+    parser.add_argument("--ratio", type=float, default=.80)
     parser.add_argument("--ransac", type=float, default=3.)
     parser.add_argument("--cycle-threshold", type=float, default=3.)
     parser.add_argument("--self-check", action="store_true")
