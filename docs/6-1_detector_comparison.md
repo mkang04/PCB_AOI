@@ -2,7 +2,7 @@
 
 ## 실험 구성
 
-- 팀원의 `dataset/DeepPCB-yolo/split_list.csv`를 그대로 사용한다. train 850장, val 150장, 공식 test 500장이다.
+- 팀원의 `dataset/DeepPCB-yolo/split_list.csv`를 그대로 사용한다. train 850장, val 150장, test 499장이다. 팀 데이터셋 기준(spec_version 2)에 따라 짝이 안 맞는 44000020을 공식 test 500장에서 제외했다.
 - 세 방법 모두 `dataset/warped_persp0/images`의 동일한 틀어진 이미지를 입력으로 사용한다. split CSV를 다시 추첨하지 않는다.
 - 원본 GT의 네 모서리를 `test_to_warped` H로 변환한 뒤 축 정렬 bbox로 감싸고 이미지 경계에 자른다. 면적이 0인 박스는 제외하고 manifest에 기록한다.
 - 클래스는 `0 open`, `1 short`, `2 mousebite`, `3 spur`, `4 copper`, `5 pin-hole`이다. RF의 내부 배경 0 및 결함 1~6은 공통 결과에서 변환한다.
@@ -132,7 +132,7 @@ python -m streamlit run streamlit_app.py
 
 - confidence는 val 150장에서 0.05~0.95를 0.05 간격으로 탐색한다. class-aware micro F1@IoU 0.3이 최대인 값을 고르며 동률이면 낮은 값을 사용한다.
 - RF에는 confidence 임계값을 적용하지 않는다.
-- 주 결과는 test 500장 전체다. 처리 실패 이미지는 예측 0개로 평가하며 모든 정답을 FN에 넣는다.
+- 주 결과는 test 499장 전체다. 처리 실패 이미지는 예측 0개로 평가하며 모든 정답을 FN에 넣는다.
 - 공통 처리 성공 이미지 교집합 성능과 각 방법의 처리 성공률을 함께 저장한다. 일부 성공 이미지에 한정된 지표임을 표시한다.
 - 위치만 보는 매칭과 종류까지 일치해야 하는 매칭에 기존 IoU 내림차순 일대일 greedy 함수를 사용한다. 주 IoU는 0.3, 보조는 0.5다.
 - 종류별 Recall, 이미지별 TP/FP/FN, 실패 이유, 오류 예시를 저장한다.
@@ -144,7 +144,7 @@ python -m streamlit run streamlit_app.py
 
 YOLO도 준비된 `DeepPCB-warped-detection/data.yaml`과 동일한 클래스 순서를 사용한다. 학습은 train, best 선택은 val로 수행한다. 비교용 val/test 추론은 confidence 0.05까지 보존한다. 박스는 warped 이미지의 픽셀 xyxy다.
 
-팀원 코드에서 각 이미지 추론 후 다음 형식의 목록을 만든다. 성공했지만 검출이 없으면 `status='ok'`, `predictions=[]`를 저장한다. 추론 실패는 `status='failed'`, `predictions=[]`와 오류 사유를 저장한다. val 150장과 test 500장을 모두 포함해야 한다.
+팀원 코드에서 각 이미지 추론 후 다음 형식의 목록을 만든다. 성공했지만 검출이 없으면 `status='ok'`, `predictions=[]`를 저장한다. 추론 실패는 `status='failed'`, `predictions=[]`와 오류 사유를 저장한다. val 150장과 test 499장을 모두 포함해야 한다.
 
 ```python
 import sys
