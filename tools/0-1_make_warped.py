@@ -18,9 +18,15 @@
 사용 예
   python tools/0-1_make_warped.py --limit 5
   python tools/0-1_make_warped.py --list assign_Mihyun.txt
+  python tools/0-1_make_warped.py --verify      # 생성 결과를 기준 체크섬과 비교 (생성은 안 함)
+
+재현성
+  tools/0-1_warped_checksums.sha256 에 기준 결과(1,499쌍, 2,998개 파일)의 SHA-256이 있다.
+  requirements.txt에 고정된 numpy·opencv 버전으로 기본값 그대로 실행하면 모두 일치해야 한다.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -31,6 +37,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
 DEFAULT_OUT = PROJECT_ROOT / "dataset" / "warped"
 SPEC_VERSION = 2
+CHECKSUM_FILE = Path(__file__).resolve().parent / "0-1_warped_checksums.sha256"
 
 INTERP = {"nearest": cv2.INTER_NEAREST, "linear": cv2.INTER_LINEAR}
 
@@ -60,6 +67,30 @@ def read_list(path):
         if len(parts) >= 2:
             lines.append((parts[0], parts[1]))
     return lines
+
+
+def verify(out_dir, checksum_file=CHECKSUM_FILE):
+    """출력 폴더의 파일을 기준 체크섬 목록과 비교한다. 모두 같으면 True."""
+    expected = {}
+    for line in checksum_file.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            digest, name = line.split(maxsplit=1)
+            expected[name.lstrip("*")] = digest  # sha256sum 바이너리 표시(*) 제거
+
+    actual = {p.relative_to(out_dir).as_posix(): p
+              for sub in ("images", "labels") for p in (out_dir / sub).glob("*") if p.is_file()}
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    differ = sorted(n for n in set(expected) & set(actual)
+                    if hashlib.sha256(actual[n].read_bytes()).hexdigest() != expected[n])
+
+    print(f"기준 {len(expected)}개 / 출력 {len(actual)}개")
+    for title, names in (("없음", missing), ("기준에 없는 파일", extra), ("내용 다름", differ)):
+        if names:
+            print(f"{title} {len(names)}개: {', '.join(names[:10])}{' ...' if len(names) > 10 else ''}")
+    ok = not (missing or extra or differ)
+    print("일치: 기준 결과와 모두 같습니다." if ok else "불일치: 위 목록을 확인하세요.")
+    return ok
 
 
 def random_homography(rng, w, h, args):
@@ -113,7 +144,12 @@ def main():
     ap.add_argument("--interp", choices=INTERP, default="nearest", help="보간 방법")
     ap.add_argument("--border", type=int, default=255, help="빈 영역 채우는 값 (255 = 기판 흰색)")
     ap.add_argument("--author", default="", help="생성한 사람 이름")
+    ap.add_argument("--verify", action="store_true",
+                    help="생성하지 않고 --out 폴더를 기준 체크섬과 비교만 한다")
     args = ap.parse_args()
+
+    if args.verify:
+        raise SystemExit(0 if verify(args.out) else 1)
 
     # split 판별용: 원래 목록에 어느 쪽에 있는지로 정한다
     split_of = {}
