@@ -154,7 +154,7 @@ from run_paths import create_run_directory
 
 dataset = Path('dataset/DeepPCB-warped-detection')
 manifest = load_manifest(dataset)
-# images는 팀원 추론 루프에서 채운 650개의 이미지별 결과다.
+# images는 팀원 추론 루프에서 채운 649개의 이미지별 결과다.
 # 한 항목의 예시
 # {'id': '00041200', 'split': 'test', 'status': 'ok', 'time_ms': 12.3,
 #  'error': None, 'predictions': [{'class_id': 0, 'bbox': [10, 20, 30, 40], 'score': .8}]}
