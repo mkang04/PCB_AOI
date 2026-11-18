@@ -22,7 +22,7 @@ from detection_experiment import (CLASS_NAMES, DATASET, ROOT, file_hash, hardwar
 from run_paths import create_run_directory, latest_run
 
 evaluation = importlib.import_module("3-3_akaze_defect_candidates")
-draw_boxes = importlib.import_module("6-1_prepare_deeppcb").draw_boxes
+draw_boxes = importlib.import_module("4-0_deeppcb_to_yolo").draw_boxes
 
 
 def evaluate_image(predictions, truth, iou):

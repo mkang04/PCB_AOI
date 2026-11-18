@@ -14,7 +14,7 @@
 프로젝트 최상위 `PCB_AOI` 폴더의 기존 `(pcb)` 환경에서 실행한다. 기존 데이터 폴더와 split CSV가 있어야 한다.
 
 ```powershell
-python tools/6-1_prepare_deeppcb.py
+python tools/4-0_deeppcb_to_yolo.py prepare
 ```
 
 생성 위치는 `dataset/DeepPCB-warped-detection`이다. 다음 파일을 확인한다.
@@ -28,7 +28,7 @@ python tools/6-1_prepare_deeppcb.py
 완료된 데이터 폴더는 재실행으로 지우지 않는다. 입력을 수정했으면 새 데이터 이름을 지정한다.
 
 ```powershell
-python tools/6-1_prepare_deeppcb.py --output dataset/DeepPCB-warped-detection-v2
+python tools/4-0_deeppcb_to_yolo.py prepare --output dataset/DeepPCB-warped-detection-v2
 ```
 
 ## 2. RF train 850장 재학습
@@ -101,7 +101,7 @@ drive.mount('/content/drive')
 %cd /content/drive/MyDrive/PCB_AOI
 !nvidia-smi
 !python -m pip install -r requirements-rfdetr.txt
-!python tools/6-1_prepare_deeppcb.py --src /content/dataset/PCBData --warped /content/dataset/warped_persp0 --split-csv dataset/DeepPCB-yolo/split_list.csv --output /content/dataset/DeepPCB-warped-detection
+!python tools/4-0_deeppcb_to_yolo.py prepare --src /content/dataset/PCBData --warped /content/dataset/warped_persp0 --split-csv dataset/DeepPCB-yolo/split_list.csv --output /content/dataset/DeepPCB-warped-detection
 !python tools/6-2_train_rfdetr.py train --smoke --dataset /content/dataset/DeepPCB-warped-detection
 !python tools/6-2_train_rfdetr.py train --dataset /content/dataset/DeepPCB-warped-detection
 !python tools/6-2_train_rfdetr.py predict --dataset /content/dataset/DeepPCB-warped-detection
