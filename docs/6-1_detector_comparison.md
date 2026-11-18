@@ -2,7 +2,7 @@
 
 ## 실험 구성
 
-- 팀원의 `dataset/DeepPCB-yolo/split_list.csv`를 그대로 사용한다. train 850장, val 150장, test 499장이다. 팀 데이터셋 기준(spec_version 2)에 따라 짝이 안 맞는 44000020을 공식 test 500장에서 제외했다.
+- 팀원이 정한 split(공식 test 유지, trainval에서 그룹 비율대로 val 150장, seed 42)을 `4-0_deeppcb_to_yolo.py prepare`가 공식 목록으로 다시 계산해 사용한다. 사용한 split은 결과 폴더의 `split_list.csv`에 남는다. train 850장, val 150장, test 499장이다. 팀 데이터셋 기준(spec_version 2)에 따라 짝이 안 맞는 44000020을 공식 test 500장에서 제외했다.
 - 세 방법 모두 `dataset/warped_persp0/images`의 동일한 틀어진 이미지를 입력으로 사용한다. split CSV를 다시 추첨하지 않는다.
 - 원본 GT의 네 모서리를 `test_to_warped` H로 변환한 뒤 축 정렬 bbox로 감싸고 이미지 경계에 자른다. 면적이 0인 박스는 제외하고 manifest에 기록한다.
 - 클래스는 `0 open`, `1 short`, `2 mousebite`, `3 spur`, `4 copper`, `5 pin-hole`이다. RF의 내부 배경 0 및 결함 1~6은 공통 결과에서 변환한다.
@@ -67,7 +67,6 @@ Drive의 `내 드라이브/PCB_AOI`에 다음 항목을 올린다.
 PCB_AOI/
   tools/                         Python 파일 전체와 6-1_split_relabel.ipynb
   requirements-rfdetr.txt
-  dataset/DeepPCB-yolo/split_list.csv
   outputs/                       학습 시작 후 생성
 ```
 
@@ -101,7 +100,7 @@ drive.mount('/content/drive')
 %cd /content/drive/MyDrive/PCB_AOI
 !nvidia-smi
 !python -m pip install -r requirements-rfdetr.txt
-!python tools/4-0_deeppcb_to_yolo.py prepare --src /content/dataset/PCBData --warped /content/dataset/warped_persp0 --split-csv dataset/DeepPCB-yolo/split_list.csv --output /content/dataset/DeepPCB-warped-detection
+!python tools/4-0_deeppcb_to_yolo.py prepare --src /content/dataset/PCBData --warped /content/dataset/warped_persp0 --output /content/dataset/DeepPCB-warped-detection
 !python tools/6-2_train_rfdetr.py train --smoke --dataset /content/dataset/DeepPCB-warped-detection
 !python tools/6-2_train_rfdetr.py train --dataset /content/dataset/DeepPCB-warped-detection
 !python tools/6-2_train_rfdetr.py predict --dataset /content/dataset/DeepPCB-warped-detection
