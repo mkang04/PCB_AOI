@@ -1,9 +1,10 @@
 """DeepPCB 학습 데이터(DeepPCB-warped-detection)를 만든다.
 
-두 단계로 나뉜다.
-1. split   : 공식 목록으로 train/val/test 나누기 기준 파일(split_list.csv)을 만든다.
-2. prepare : split_list.csv와 틀어진 이미지(warped_persp0)로 YOLO 형식 학습 데이터,
-             manifest.json, data.yaml, 20장 미리보기를 만든다. 결과가 학습 데이터다.
+prepare는 두 단계를 한 번에 한다.
+1. 공식 목록으로 train/val/test 나누기 표를 계산한다(seed 42). 결과 폴더에 split_list.csv로 남긴다.
+2. 틀어진 이미지(warped_persp0)로 YOLO 형식 학습 데이터, manifest.json, data.yaml,
+   20장 미리보기를 만든다. 결과가 학습 데이터다.
+--split-csv로 기존 CSV(예: 이전 데이터셋 안의 split_list.csv를 밖으로 복사한 것)를 줄 수도 있다.
 
 - 공식 test.txt 목록은 그대로 test로 쓴다(논문 결과와 같은 시험지로 비교하기 위해).
 - 공식 trainval.txt 1,000장에서 그룹(PCB 기판)별 비율에 맞춰 val 150장을 떼어 낸다(seed 고정).
@@ -12,8 +13,6 @@
 - read_list, convert_label, CLASS_NAMES, draw_boxes는 detection_experiment.py, 6-3_compare_detectors.py가 사용한다.
 
 사용 예:
-    python tools/4-0_deeppcb_to_yolo.py split               # dataset/DeepPCB-yolo/split_list.csv 생성
-    python tools/4-0_deeppcb_to_yolo.py split --overwrite   # 기존 CSV를 덮어쓴다
     python tools/4-0_deeppcb_to_yolo.py prepare             # dataset/DeepPCB-warped-detection 생성
 """
 import argparse
@@ -32,7 +31,6 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SRC = ROOT / "dataset" / "DeepPCB" / "PCBData"
-DEFAULT_SPLIT_DIR = ROOT / "dataset" / "DeepPCB-yolo"
 DEFAULT_WARPED = ROOT / "dataset" / "warped_persp0"
 # DeepPCB README의 type 번호 순서(1~6)를 그대로 0~5로 옮긴다
 CLASS_NAMES = ["open", "short", "mousebite", "spur", "copper", "pin-hole"]
@@ -112,11 +110,8 @@ def pick_val(trainval, seed):
     return val_ids
 
 
-def make_split(src, dst, seed, overwrite):
-    csv_path = dst / "split_list.csv"
-    if csv_path.exists() and not overwrite:
-        raise SystemExit(f"{csv_path} 가 이미 있다. 다시 만들려면 --overwrite")
-
+def build_split_rows(src, seed):
+    """공식 목록으로 train/val/test 나누기 표를 만든다. 같은 목록·seed면 항상 같은 결과가 나온다."""
     trainval = read_list(src / "trainval.txt")
     test = read_list(src / "test.txt")
     if {x["id"] for x in trainval} & {x["id"] for x in test}:
@@ -132,30 +127,41 @@ def make_split(src, dst, seed, overwrite):
         rows.append({"file": f"{item['id']}.jpg", "group": item["group"], "split": split, "n_boxes": n_boxes})
 
     rows.sort(key=lambda r: r["file"])
-    dst.mkdir(parents=True, exist_ok=True)
+    for s in ("train", "val", "test"):
+        sel = [r for r in rows if r["split"] == s]
+        print(f"  split {s:5s}: 이미지 {len(sel):4d}장, 박스 {sum(r['n_boxes'] for r in sel):5d}개")
+    return rows
+
+
+def write_split_csv(rows, csv_path):
     # newline="" 와 lineterminator 고정: 운영체제가 달라도 같은 해시가 나오게 한다
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
-    # 요약 출력
-    print(f"seed={seed}, 결과: {csv_path}")
-    for s in ("train", "val", "test"):
-        sel = [r for r in rows if r["split"] == s]
-        print(f"  {s:5s}: 이미지 {len(sel):4d}장, 박스 {sum(r['n_boxes'] for r in sel):5d}개")
-
 
 # ---------------------------------------------------------------------------
 # 2단계: 틀어진 이미지로 학습 데이터(DeepPCB-warped-detection) 만들기
 # ---------------------------------------------------------------------------
 
-def prepare(src, warped, split_csv, output):
+def prepare(src, warped, output, split_csv=None, seed=42):
+    """split_csv를 주지 않으면 공식 목록으로 split을 계산한다. 사용한 split은 결과 폴더의 split_list.csv로 남는다."""
+    if output.exists():
+        raise FileExistsError(f"완료 데이터는 유지합니다. 새 폴더를 지정하세요 {output}")
+    if split_csv is not None:
+        return _prepare(src, warped, split_csv, output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="split_", dir=output.parent) as temporary:
+        split_csv = Path(temporary) / "split_list.csv"
+        write_split_csv(build_split_rows(src, seed), split_csv)
+        return _prepare(src, warped, split_csv, output)
+
+
+def _prepare(src, warped, split_csv, output):
     # detection_experiment가 이 파일의 CLASS_NAMES를 가져가므로 순환 import를 피하려고 함수 안에서 불러온다
     from detection_experiment import digest, file_hash, load_manifest, read_json, read_yolo, transform_box
 
-    if output.exists():
-        raise FileExistsError(f"완료 데이터는 유지합니다. 새 폴더를 지정하세요 {output}")
     originals = read_list(src / "trainval.txt") + read_list(src / "test.txt")
     original_ids = [r["id"] for r in originals]
     if len(set(original_ids)) != len(original_ids):
@@ -263,23 +269,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    split_parser = commands.add_parser("split", help="split_list.csv 생성")
-    split_parser.add_argument("--src", type=Path, default=DEFAULT_SRC, help="PCBData 폴더")
-    split_parser.add_argument("--dst", type=Path, default=DEFAULT_SPLIT_DIR, help="split_list.csv를 저장할 폴더")
-    split_parser.add_argument("--seed", type=int, default=42)
-    split_parser.add_argument("--overwrite", action="store_true", help="split_list.csv가 있으면 덮어쓴다")
-
     prepare_parser = commands.add_parser("prepare", help="DeepPCB-warped-detection 학습 데이터 생성")
     prepare_parser.add_argument("--src", type=Path, default=DEFAULT_SRC, help="PCBData 폴더")
     prepare_parser.add_argument("--warped", type=Path, default=DEFAULT_WARPED)
-    prepare_parser.add_argument("--split-csv", type=Path, default=DEFAULT_SPLIT_DIR / "split_list.csv")
     prepare_parser.add_argument("--output", type=Path, default=DATASET)
+    prepare_parser.add_argument("--seed", type=int, default=42, help="val 선택 seed (split CSV를 계산할 때만 사용)")
+    prepare_parser.add_argument("--split-csv", type=Path, default=None,
+                                help="기존 split CSV를 그대로 쓸 때 지정. 생략하면 공식 목록으로 계산한다")
 
     args = parser.parse_args()
-    if args.command == "split":
-        make_split(args.src, args.dst, args.seed, args.overwrite)
-    else:
-        prepare(args.src, args.warped, args.split_csv, args.output)
+    prepare(args.src, args.warped, args.output, args.split_csv, args.seed)
 
 
 if __name__ == "__main__":
