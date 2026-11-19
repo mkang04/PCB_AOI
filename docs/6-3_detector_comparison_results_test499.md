@@ -13,7 +13,7 @@
 | 처리 실패 | 실패한 이미지의 정답 박스는 모두 놓친 것(FN)으로 계산 |
 | 비교 실행 | `python tools/6-3_compare_detectors.py compare --predictions <RF> <RF-DETR> <YOLO>` |
 | 결과 폴더 | `outputs/detector_comparison/comparison_20261118_173935_697348/`. `report.html`에서 오검출·미검출 예시 이미지를 볼 수 있다 |
-| 그래프 생성 | `python tools/6-5_plot_comparison.py --comparison <비교 결과 폴더> --yolo-run <YOLO 학습 폴더>` |
+| 그래프 생성 | `python tools/6-5_plot_comparison.py --comparison <비교 결과 폴더> --yolo-run <YOLO 학습 폴더>`. 그림 이름에 모델 이름(yolo11s)이 붙는다 |
 
 사용한 결과 파일:
 
@@ -148,7 +148,7 @@ RF가 처리에 성공한 486장만 놓고 같은 조건으로 계산한 결과�
 
 ### 학습 곡선
 
-![YOLO 학습 곡선](images/6-3/fig7_yolo_training.png)
+![YOLO 학습 곡선](images/6-3/fig7_yolo11s_training.png)
 
 | epoch | train box loss | val box loss | val mAP50 | val mAP50-95 |
 |---|---|---|---|---|
@@ -175,15 +175,15 @@ loss는 낮을수록 좋다.
 
 전체 학습 기록(loss 6종과 지표 4종):
 
-![Ultralytics results](images/6-3/yolo_results.png)
+![Ultralytics results](images/6-3/yolo11s_results.png)
 
 결함끼리 헷갈린 정도(val, 정규화 혼동행렬):
 
-![혼동행렬](images/6-3/yolo_confusion_matrix_normalized.png)
+![혼동행렬](images/6-3/yolo11s_confusion_matrix_normalized.png)
 
 결함 종류별 Precision-Recall 곡선(val):
 
-![PR 곡선](images/6-3/yolo_BoxPR_curve.png)
+![PR 곡선](images/6-3/yolo11s_BoxPR_curve.png)
 
 ## 8. 예전 결과(6-2, test 500장)와 비교
 
