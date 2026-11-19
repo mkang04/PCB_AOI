@@ -2,7 +2,9 @@
 
 사용법:
     python tools/6-5_plot_comparison.py --comparison outputs/detector_comparison/comparison_날짜시간 \
-        --yolo-run outputs/yolo/yolo_날짜시간 --output docs/images/6-3
+        --yolo-run outputs/yolo/yolo_날짜시간 [outputs/yolov8s/yolo_날짜시간 ...] --output docs/images/6-3
+
+비교 결과에 들어 있는 방법(2개 이상)을 모두 그린다. --yolo-run은 생략하거나 여러 개 줄 수 있다.
 """
 
 import argparse
@@ -16,9 +18,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# 범주형 색: 모델마다 고정(검증된 팔레트 1~3번 슬롯)
-METHODS = [("rf", "RF (AKAZE)", "#2a78d6"), ("rfdetr", "RF-DETR", "#eb6834"), ("yolo", "YOLO11s", "#1baf7a")]
-MARKERS = {"rf": "o", "rfdetr": "s", "yolo": "D"}
+# 방법마다 고정한 이름·색·모양(색은 순위가 아니라 방법을 따른다).
+# 검증: RF·RF-DETR·YOLO11s 조합, YOLOv8s·YOLO11s·YOLO26s 조합 각각 색각 이상 검사 통과.
+# 다섯 개를 한 그림에 넣으면 YOLOv8s(보라)와 RF(파랑)가 비슷해지므로 모양(marker)으로도 구분한다.
+STYLES = {
+    "rf": ("RF (AKAZE)", "#2a78d6", "o"),
+    "rfdetr": ("RF-DETR", "#eb6834", "s"),
+    "yolo": ("YOLO11s", "#1baf7a", "D"),  # 버전 구분 전 비교 결과(method "yolo")는 YOLO11s
+    "yolo11s": ("YOLO11s", "#1baf7a", "D"),
+    "yolov8s": ("YOLOv8s", "#6250d6", "^"),
+    "yolo26s": ("YOLO26s", "#eda100", "v"),
+}
 INK, MUTED, GRID = "#1f1f1e", "#6b6a64", "#e4e3de"
 
 plt.rcParams.update({
@@ -37,12 +47,14 @@ def save(fig, path):
 
 
 def dot_rows(ax, rows, values, xlabel, xlim):
-    """행(지표·결함)마다 세 모델 값을 점으로 찍는다(0에서 시작하지 않는 축이라 막대 대신 점)."""
-    offsets = {"rf": -.2, "rfdetr": 0, "yolo": .2}
-    for key, name, color in METHODS:
-        ys = [i + offsets[key] for i in range(len(rows))]
+    """행(지표·결함)마다 모델 값을 점으로 찍는다(0에서 시작하지 않는 축이라 막대 대신 점)."""
+    every = [v for k in values for v in values[k].values()]
+    xlim = xlim or (round(min(every) - .015, 2), round(max(every) + .02, 2))
+    step = .6 / max(len(values) - 1, 1)
+    for index, (key, name, color, marker) in enumerate(methods_of(values)):
+        ys = [i - .3 + index * step for i in range(len(rows))]
         xs = [values[key][r] for r in rows]
-        ax.scatter(xs, ys, s=46, color=color, marker=MARKERS[key], label=name, zorder=3,
+        ax.scatter(xs, ys, s=46, color=color, marker=marker, label=name, zorder=3,
                    edgecolor="white", linewidth=1.5)
         for x, y in zip(xs, ys):
             ax.text(x + (xlim[1] - xlim[0]) * .012, y, f"{x:.3f}", va="center", fontsize=8, color=MUTED)
@@ -51,13 +63,29 @@ def dot_rows(ax, rows, values, xlabel, xlim):
     ax.set_xlim(*xlim)
     ax.set_xlabel(xlabel)
     ax.grid(axis="y", visible=False)
-    ax.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=3)
+    ax.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=len(values))
+
+
+def methods_of(keys):
+    """비교 결과의 방법 순서대로 (키, 이름, 색, 모양)을 돌려준다."""
+    unknown = [k for k in keys if k not in STYLES]
+    if unknown:
+        raise ValueError(f"그래프 스타일이 정해지지 않은 방법입니다 {unknown}. STYLES에 추가하세요")
+    return [(k, *STYLES[k]) for k in keys]
+
+
+def hardware_label(provenance):
+    hw = provenance.get("hardware") or provenance.get("training", {}).get("hardware") or {}
+    if hw.get("gpu"):
+        return f"{hw['gpu']} GPU"
+    return "Intel CPU" if "Intel" in (hw.get("cpu") or "") else "CPU"
 
 
 def plot_comparison(comparison, out):
     data = json.loads((comparison / "comparison.json").read_text(encoding="utf-8-sig"))
     m = data["methods"]
-    test = {k: m[k]["test_all"] for k, _, _ in METHODS}
+    METHODS = methods_of(list(m))
+    test = {k: m[k]["test_all"] for k, *_ in METHODS}
     # 평균 처리 시간은 summary.csv의 test 전체 행에서 읽는다
     with (comparison / "summary.csv").open(encoding="utf-8-sig") as handle:
         timing = {r["method"]: float(r["mean_ms"]) for r in csv.DictReader(handle)
@@ -66,17 +94,17 @@ def plot_comparison(comparison, out):
     # 1) 전체 지표
     rows = ["F1", "Precision", "Recall"]
     keys = {"F1": "f1", "Precision": "precision", "Recall": "recall"}
-    values = {k: {r: test[k]["0.3"]["classification"][keys[r]] for r in rows} for k, _, _ in METHODS}
+    values = {k: {r: test[k]["0.3"]["classification"][keys[r]] for r in rows} for k, *_ in METHODS}
     fig, ax = plt.subplots(figsize=(7, 3))
-    dot_rows(ax, rows, values, "값 (test 499장, IoU 0.3, 클래스 일치)", (.89, .96))
+    dot_rows(ax, rows, values, "값 (test 499장, IoU 0.3, 클래스 일치)", None)
     save(fig, out / "fig1_overall.png")
 
     # 2) 놓친 결함(FN)·잘못 잡은 것(FP): 같은 눈금의 막대 두 칸
     fig, axes = plt.subplots(1, 2, figsize=(8, 3), sharey=True)
     for ax, (field, title) in zip(axes, [("fn", "놓친 결함 (FN)"), ("fp", "잘못 잡은 것 (FP)")]):
-        names = [n for _, n, _ in METHODS]
-        counts = [test[k]["0.3"]["classification"][field] for k, _, _ in METHODS]
-        bars = ax.bar(names, counts, color=[c for _, _, c in METHODS], width=.6, edgecolor="white", linewidth=2)
+        names = [n for _, n, _, _ in METHODS]
+        counts = [test[k]["0.3"]["classification"][field] for k, *_ in METHODS]
+        bars = ax.bar(names, counts, color=[c for _, _, c, _ in METHODS], width=.6, edgecolor="white", linewidth=2)
         ax.bar_label(bars, padding=3, fontsize=9, color=INK)
         ax.set_title(title, fontsize=11, color=INK, loc="left")
         ax.grid(axis="x", visible=False)
@@ -85,33 +113,34 @@ def plot_comparison(comparison, out):
 
     # 3) IoU 기준에 따른 F1 변화
     fig, ax = plt.subplots(figsize=(6, 3.4))
-    for key, name, color in METHODS:
+    lows = []
+    for key, name, color, marker in METHODS:
         ys = [test[key]["0.3"]["classification"]["f1"], test[key]["0.5"]["classification"]["f1"]]
-        ax.plot([0, 1], ys, color=color, linewidth=2, marker=MARKERS[key], markersize=8,
+        lows += ys
+        ax.plot([0, 1], ys, color=color, linewidth=2, marker=marker, markersize=8,
                 markeredgecolor="white", markeredgewidth=1.5, label=name)
         ax.text(1.04, ys[1], f"{name} {ys[1]:.3f}", va="center", fontsize=9, color=INK)
         ax.text(-.04, ys[0], f"{ys[0]:.3f}", va="center", ha="right", fontsize=9, color=MUTED)
     ax.set_xticks([0, 1], ["IoU 0.3", "IoU 0.5 (박스 위치를 더 엄격히)"])
     ax.set_xlim(-.3, 1.6)
-    ax.set_ylim(.8, .95)
+    ax.set_ylim(round(min(lows) - .02, 2), round(max(lows) + .015, 2))
     ax.set_ylabel("F1 (test 499장)")
     ax.grid(axis="x", visible=False)
-    ax.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=3)
+    ax.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=len(METHODS))
     save(fig, out / "fig3_iou.png")
 
     # 4) 결함 종류별 F1
     classes = data["class_names"]
-    values = {k: {c["class_name"]: c["f1"] for c in test[k]["0.3"]["per_class"]} for k, _, _ in METHODS}
+    values = {k: {c["class_name"]: c["f1"] for c in test[k]["0.3"]["per_class"]} for k, *_ in METHODS}
     fig, ax = plt.subplots(figsize=(7, 4.6))
-    dot_rows(ax, classes, values, "결함 종류별 F1 (test 499장, IoU 0.3)", (.82, .99))
+    dot_rows(ax, classes, values, "결함 종류별 F1 (test 499장, IoU 0.3)", None)
     save(fig, out / "fig4_per_class.png")
 
     # 5) 처리 시간: 0에서 시작하는 가로 막대
-    fig, ax = plt.subplots(figsize=(7, 2.6))
-    hw = {"rf": "Intel CPU", "rfdetr": "Tesla T4 GPU", "yolo": "Tesla T4 GPU"}
-    labels = [f"{n}\n({hw[k]})" for k, n, _ in METHODS]
-    times = [timing[k] for k, _, _ in METHODS]
-    bars = ax.barh(labels, times, color=[c for _, _, c in METHODS], height=.55, edgecolor="white", linewidth=2)
+    fig, ax = plt.subplots(figsize=(7, .2 + .8 * len(METHODS)))
+    labels = [f"{n}\n({hardware_label(m[k]['provenance'])})" for k, n, _, _ in METHODS]
+    times = [timing[k] for k, *_ in METHODS]
+    bars = ax.barh(labels, times, color=[c for _, _, c, _ in METHODS], height=.55, edgecolor="white", linewidth=2)
     ax.bar_label(bars, labels=[f"{t:.1f} ms" for t in times], padding=4, fontsize=9, color=INK)
     ax.invert_yaxis()
     ax.set_xlabel("이미지 1장 평균 처리 시간 (ms, 짧을수록 빠름)")
@@ -121,17 +150,18 @@ def plot_comparison(comparison, out):
 
     # 6) val에서 confidence 기준 고르기
     fig, ax = plt.subplots(figsize=(7, 3.4))
-    for key, name, color in METHODS:
+    for index, (key, name, color, marker) in enumerate(METHODS):
         trials = m[key]["threshold_trials"]
         if not trials:
             continue
         ax.plot([t["threshold"] for t in trials], [t["f1"] for t in trials], color=color, linewidth=2,
-                marker=MARKERS[key], markersize=4, label=name)
+                marker=marker, markersize=4, label=name)
         best = m[key]["threshold"]
         f1 = next(t["f1"] for t in trials if abs(t["threshold"] - best) < 1e-9)
-        ax.scatter([best], [f1], s=90, color=color, marker=MARKERS[key], edgecolor="white", linewidth=2, zorder=4)
-        ax.annotate(f"선택 {best:.2f}\nF1 {f1:.3f}", (best, f1), textcoords="offset points",
-                    xytext=(0, -34), ha="center", fontsize=8, color=INK)
+        ax.scatter([best], [f1], s=90, color=color, marker=marker, edgecolor="white", linewidth=2, zorder=4)
+        # 선택값이 겹쳐도 글자가 겹치지 않게 방법마다 아래로 조금씩 내린다
+        ax.annotate(f"{name} {best:.2f}\nF1 {f1:.3f}", (best, f1), textcoords="offset points",
+                    xytext=(0, -34 - 26 * index), ha="center", fontsize=8, color=INK)
     ax.set_xlabel("confidence 기준값")
     ax.set_ylabel("F1 (val 150장)")
     ax.set_ylim(0, 1)
@@ -140,6 +170,8 @@ def plot_comparison(comparison, out):
 
 
 def plot_yolo(run, out):
+    """YOLO 학습 폴더 하나의 학습 곡선. 파일 이름에 모델 이름(yolo11s 등)을 붙인다."""
+    model = Path(json.loads((run / "summary.json").read_text(encoding="utf-8-sig"))["model"]).stem
     with (run / "train/results.csv").open(encoding="utf-8-sig") as handle:
         rows = [{k.strip(): float(v) for k, v in r.items()} for r in csv.DictReader(handle)]
     epochs = [int(r["epoch"]) for r in rows]
@@ -166,25 +198,27 @@ def plot_yolo(run, out):
                  (best_epoch, best["metrics/mAP50-95(B)"]), textcoords="offset points", xytext=(-10, 6),
                  ha="right", va="bottom", fontsize=8, color=INK)
     bottom.text(epochs[-1], .15, f"조기 종료 (epoch {epochs[-1]})", ha="right", fontsize=8, color=MUTED)
-    save(fig, out / "fig7_yolo_training.png")
+    top.set_title(STYLES.get(model, (model,))[0], fontsize=11, color=INK, loc="left", pad=28)
+    save(fig, out / f"fig7_{model}_training.png")
 
     # Ultralytics가 만든 원본 그림도 함께 복사
     for name in ("results.png", "confusion_matrix_normalized.png", "BoxPR_curve.png"):
         source = run / "train" / name
         if source.is_file():
-            shutil.copyfile(source, out / f"yolo_{name}")
-            print("복사", out / f"yolo_{name}")
+            shutil.copyfile(source, out / f"{model}_{name}")
+            print("복사", out / f"{model}_{name}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--comparison", type=Path, required=True)
-    parser.add_argument("--yolo-run", type=Path, required=True)
+    parser.add_argument("--yolo-run", type=Path, nargs="*", default=[], help="YOLO 학습 폴더(여러 개 가능)")
     parser.add_argument("--output", type=Path, default=Path("docs/images/6-3"))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     plot_comparison(args.comparison, args.output)
-    plot_yolo(args.yolo_run, args.output)
+    for run in args.yolo_run:
+        plot_yolo(run, args.output)
 
 
 if __name__ == "__main__":

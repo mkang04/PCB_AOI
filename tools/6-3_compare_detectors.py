@@ -156,6 +156,16 @@ def report_html(comparison, flat_rows, output):
     (output / "report.html").write_text(content, encoding="utf-8")
 
 
+def method_name(bundle):
+    """비교 표에 쓸 방법 이름. YOLO는 버전끼리 구분하도록 가중치 파일 이름을 쓴다(yolov8s, yolo11s, yolo26s)."""
+    if bundle["method"] == "yolo":
+        model = bundle["provenance"].get("model")
+        if not model:
+            raise ValueError("YOLO 결과에 provenance.model(사전학습 가중치 이름)이 없습니다")
+        return Path(model).stem
+    return bundle["method"]
+
+
 def compare(dataset, paths, output_base, compatible_manifests=()):
     manifest = load_manifest(dataset)
     manifests = {manifest["dataset_hash"]: manifest}
@@ -164,8 +174,9 @@ def compare(dataset, paths, output_base, compatible_manifests=()):
         verify_compatible_manifest(dataset, manifest, other)
         manifests[other["dataset_hash"]] = other
     bundles = [read_json(path) for path in paths]
-    if len({b["method"] for b in bundles}) != len(bundles) or len(bundles) < 2:
-        raise ValueError("서로 다른 검출 방법의 결과를 2개 이상 지정하세요")
+    names = [method_name(b) for b in bundles]
+    if len(set(names)) != len(bundles) or len(bundles) < 2:
+        raise ValueError(f"서로 다른 검출 방법의 결과를 2개 이상 지정하세요 {names}")
     for bundle in bundles:
         matching = manifests.get(bundle["dataset_hash"])
         if matching is None:
@@ -182,8 +193,7 @@ def compare(dataset, paths, output_base, compatible_manifests=()):
         verified_dataset_hashes=sorted(manifests),
         split_hash=manifest["split_hash"], class_names=CLASS_NAMES, common_success_ids=sorted(common), methods={}, examples=[])
     flat, image_rows = [], []
-    for bundle, source in zip(bundles, paths):
-        method = bundle["method"]
+    for bundle, source, method in zip(bundles, paths, names):
         threshold, trials = choose_threshold(bundle, manifest["records"])
         filtered = {r["id"]: {**r, "predictions": selected_predictions(r, threshold)} for r in bundle["images"]}
         test = [filtered[key] for key in sorted(test_ids)]
