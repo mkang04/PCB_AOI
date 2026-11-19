@@ -1,4 +1,4 @@
-"""대시보드 실행: python -m gui [--root 데이터폴더]"""
+"""대시보드 실행: python -m gui [--dataset 검출데이터셋] [--runs YOLO학습폴더]"""
 
 import argparse
 import sys
@@ -11,14 +11,16 @@ from .main_window import MainWindow
 
 
 def main():
-    parser = argparse.ArgumentParser(description="PCB AOI 검사 대시보드")
-    parser.add_argument("--root", type=Path, default=data.DEFAULT_DATA_ROOT,
-                        help="akaze_inspection·DeepPCB·warped_persp0가 있는 폴더 (기본: dataset)")
+    parser = argparse.ArgumentParser(description="PCB AOI 검사 대시보드 (YOLO11s)")
+    parser.add_argument("--dataset", type=Path, default=data.DEFAULT_DATASET,
+                        help="manifest.json이 있는 검출 데이터셋 (기본: dataset/DeepPCB-warped-detection)")
+    parser.add_argument("--runs", type=Path, default=data.DEFAULT_RUNS,
+                        help="6-4 학습 폴더(yolo_날짜시간)가 있는 곳. 가장 최근 완료된 학습을 쓴다 (기본: outputs/yolo)")
     args = parser.parse_args()
     app = QApplication(sys.argv)
     theme.configure_font(app)
     app.setStyleSheet(theme.QSS)
-    window = MainWindow(args.root)
+    window = MainWindow(args.dataset, args.runs)
     # 화면에 들어가는 가장 큰 16:9 크기(화면의 90%)로 연다.
     screen = app.primaryScreen().availableGeometry()
     width = max(theme.MIN_WIDTH, min(int(screen.width() * .9), int(screen.height() * .9) * 16 // 9))

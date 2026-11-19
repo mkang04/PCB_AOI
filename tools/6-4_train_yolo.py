@@ -86,12 +86,14 @@ def read_image(path):
     return image
 
 
-def predict(args):
+def load_detector(run, manifest):
+    """완료된 학습 폴더의 best.pt를 검증해 불러온다. 반환: (model, metadata, weights, device).
+
+    predict 명령과 대시보드(gui/)가 함께 쓴다.
+    """
     import torch
     from ultralytics import YOLO
 
-    manifest = load_manifest(args.dataset)
-    run = args.run or select_run(args.runs)
     metadata = read_json(run / "summary.json")
     if metadata["dataset_hash"] != manifest["dataset_hash"] or metadata["epochs"] == 1:
         raise ValueError("본 학습과 데이터셋이 다릅니다. smoke 모델은 본 비교에 사용하지 않습니다")
@@ -102,29 +104,52 @@ def predict(args):
     model = YOLO(str(weights))
     if [model.names[i] for i in sorted(model.names)] != CLASS_NAMES:
         raise ValueError(f"모델 클래스 순서가 다릅니다 {model.names}")
+    return model, metadata, weights, device
+
+
+def detect(model, image, device):
+    """영상 한 장 검출. 반환: (신뢰도 MINIMUM_SCORE 이상 BBox 목록, 처리 시간 ms).
+
+    BBox는 영상 크기 안으로 자르고 넓이가 0인 것은 뺀다. 처리 시간에 파일 읽기는 포함하지 않는다.
+    """
+    import torch
+
     options = dict(conf=MINIMUM_SCORE, imgsz=640, device=device, verbose=False)
+    height, width = image.shape[:2]
+    if device == 0:
+        torch.cuda.synchronize()
+    started = perf_counter()
+    detection = model.predict(image, **options)[0].boxes
+    boxes = []
+    limit = [width, height, width, height]
+    for bbox, cls, score in zip(detection.xyxy.cpu().numpy(), detection.cls.cpu().numpy(),
+                                detection.conf.cpu().numpy()):
+        bbox = np.clip(bbox, 0, limit).tolist()
+        if bbox[0] < bbox[2] and bbox[1] < bbox[3]:
+            boxes.append(dict(bbox=bbox, class_id=int(cls), score=float(score)))
+    if device == 0:
+        torch.cuda.synchronize()
+    return boxes, (perf_counter()-started)*1000
+
+
+def predict(args):
+    import torch
+
+    manifest = load_manifest(args.dataset)
+    run = args.run or select_run(args.runs)
+    model, metadata, weights, device = load_detector(run, manifest)
     records = [r for r in manifest["records"] if r["split"] in ("val", "test")]
     # 초기 CUDA 준비 비용은 처리 시간에서 제외한다.
-    model.predict(read_image(args.dataset / records[0]["image"]), **options)
+    detect(model, read_image(args.dataset / records[0]["image"]), device)
     images = []
     for index, record in enumerate(records):
         result = dict(id=record["id"], split=record["split"], status="ok", predictions=[], time_ms=None, error=None)
         try:
             image = read_image(args.dataset / record["image"])
-            if device == 0:
-                torch.cuda.synchronize()
-            started = perf_counter()
-            detection = model.predict(image, **options)[0].boxes
-            boxes = []
-            limit = [record["width"], record["height"], record["width"], record["height"]]
-            for bbox, cls, score in zip(detection.xyxy.cpu().numpy(), detection.cls.cpu().numpy(),
-                                        detection.conf.cpu().numpy()):
-                bbox = np.clip(bbox, 0, limit).tolist()
-                if bbox[0] < bbox[2] and bbox[1] < bbox[3]:
-                    boxes.append(dict(bbox=bbox, class_id=int(cls), score=float(score)))
-            if device == 0:
-                torch.cuda.synchronize()
-            result.update(predictions=boxes, time_ms=(perf_counter()-started)*1000)
+            if image.shape[:2] != (record["height"], record["width"]):
+                raise ValueError(f"영상 크기가 manifest와 다릅니다 {image.shape[:2]}")
+            boxes, time_ms = detect(model, image, device)
+            result.update(predictions=boxes, time_ms=time_ms)
         except (OSError, ValueError, RuntimeError) as exc:
             result.update(status="failed", error=str(exc))
             if device == 0:

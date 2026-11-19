@@ -37,13 +37,11 @@ BBOX_WIDTH = 2
 BBOX_SELECTED_WIDTH = 3
 BBOX_SELECTED_FILL_ALPHA = 0.15
 BBOX_LABEL_PT = 10
-# 정합 특징점(기준·정합 칸): 결함 빨강·정답 초록·분홍·보라와 헷갈리지 않는 청록/주황
-FEATURE_INLIER = "#2EC4D6"     # RANSAC 내점(정합에 쓰인 매칭)
-FEATURE_OUTLIER = "#F5A524"    # RANSAC 외점(버려진 매칭)
-FEATURE_UNMATCHED = "#9AA0A6"  # 매칭되지 않은 특징점(회색, 흰·검정 배선 위 모두 보임)
-FEATURE_POINT_RADIUS = 3       # 점 반지름(화면 px)
-FEATURE_UNMATCHED_RADIUS = 2   # 매칭 안 된 점 반지름(화면 px)
-FEATURE_LINE_ALPHA = 0.55      # 연결선 불투명도
+# 전체 후보 칸의 임계값 미만 후보: 결함 빨강·정답 초록·분홍·보라와 헷갈리지 않는 주황 점선
+BBOX_LOW = "#F5A524"
+# 기준·검사 겹쳐 보기: 결함 빨강·정답 초록·분홍·보라를 피한 파랑/노랑(색각 이상에서도 구분되는 짝)
+OVERLAY_TEMP_ONLY = "#1E6FFF"   # 기준(temp)에만 있는 배선: 끊김·결손 쪽
+OVERLAY_TEST_ONLY = "#F2B700"   # 검사(test)에만 있는 배선: 붙음·돌기·잔동 쪽
 
 # 1.2 상태 색: (글자, 바탕, 테두리)
 STATUS = {
@@ -204,7 +202,22 @@ QHeaderView::section {{ background: {SURFACE}; color: {TEXT_SUB}; border: none; 
     padding: 6px 4px; font-size: {FONT_CAPTION_PT}pt; font-weight: bold; }}
 QTableCornerButton::section {{ background: {SURFACE}; border: none; }}
 
-/* 정합 비교 화면 */
+/* 임계값 슬라이더 (이미지 위가 아닌 패널 조작이라 보라를 쓴다) */
+QSlider#Threshold::groove:horizontal {{ background: {BORDER}; height: 4px; border-radius: 2px; }}
+QSlider#Threshold::sub-page:horizontal {{ background: {ACCENT_PURPLE}; border-radius: 2px; }}
+QSlider#Threshold::handle:horizontal {{ background: {SURFACE}; border: 2px solid {ACCENT_PURPLE};
+    width: 12px; height: 12px; margin: -6px 0; border-radius: 8px; }}
+QSlider#Threshold:focus::handle:horizontal {{ background: {ACCENT_SOFT}; }}
+
+/* 오류 모아보기 */
+QFrame#GalleryPage {{ background: {BG}; }}
+QListWidget#Gallery {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_PX}px; padding: 8px; }}
+QListWidget#Gallery::item {{ color: {TEXT}; font-size: {FONT_CAPTION_PT}pt; border: 2px solid transparent;
+    border-radius: 6px; padding: 4px; }}
+QListWidget#Gallery::item:hover {{ background: {IMAGE_BG}; }}
+QListWidget#Gallery::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; border-color: {ACCENT_PURPLE}; }}
+
+/* 모델 비교 화면 */
 QWidget#ComparePage {{ background: {BG}; }}
 QFrame#CompareCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_PX}px; }}
 QLabel#PanelTitle {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; }}
