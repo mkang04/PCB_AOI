@@ -162,16 +162,17 @@ def paint_boxes(painter, origin, scale, bounds, candidates, gt, selected, show_g
         tags.append((spot, text, color))
 
     # 정답: [정답 표시]를 켜면 전부, 끄더라도 미검출 정답은 항상 그린다.
+    # 결함 BBox와 같은 자리에 겹쳐 가리지 않도록 화면 기준 BBOX_GT_OFFSET px 바깥으로 넓혀 그린다.
+    offset = theme.BBOX_GT_OFFSET
+
+    def gt_rect(box):
+        return to_rect(box).adjusted(-offset, -offset, offset, offset)
+
     missed_keys = {tuple(box[:4]) for box in missed}
-    gt_pen = QPen(QColor(theme.BBOX_GT), theme.BBOX_WIDTH, Qt.DashLine)
-    gt_pen.setCosmetic(True)
-    painter.setPen(gt_pen)
-    painter.setBrush(Qt.NoBrush)
-    for box in gt:
-        if show_gt or tuple(box[:4]) in missed_keys:
-            painter.drawRect(to_rect(box))
+    gt_rects = [gt_rect(box) for box in gt if show_gt or tuple(box[:4]) in missed_keys]
+    # 미검출 이름표는 결함 이름표보다 먼저 자리를 잡는다(기존 순서 유지).
     for box in missed:
-        tag(to_rect(box), "미검출", QColor(theme.BBOX_GT_LABEL_BG))
+        tag(gt_rect(box), "미검출", QColor(theme.BBOX_GT_LABEL_BG))
 
     # 임계값 미만 후보: 최종 결함 아래에 가는 주황 점선으로 그린다.
     low_pen = QPen(QColor(theme.BBOX_LOW), 1, Qt.DashLine)
@@ -196,7 +197,21 @@ def paint_boxes(painter, origin, scale, bounds, candidates, gt, selected, show_g
         if labels:
             name = candidate.get("class_name")
             number = candidate.get("index", 0) + 1
-            tag(rect, f"{number} {name}" if name else str(number), red)
+            # 정답을 함께 그리면 이름표가 정답 선을 덮지 않게 그만큼 바깥에 붙인다.
+            spot = rect.adjusted(-offset, -offset, offset, offset) if gt_rects else rect
+            tag(spot, f"{number} {name}" if name else str(number), red)
+
+    # 정답은 결함 BBox보다 나중에 그려 가려지지 않게 한다.
+    # 어두운 실선 테두리 위에 초록 점선을 얹어 흰 바탕에서도 점선이 보이게 한다.
+    halo_pen = QPen(QColor(theme.BBOX_GT_HALO), theme.BBOX_GT_HALO_WIDTH)
+    gt_pen = QPen(QColor(theme.BBOX_GT), theme.BBOX_WIDTH, Qt.DashLine)
+    for pen in (halo_pen, gt_pen):
+        pen.setCosmetic(True)
+        pen.setJoinStyle(Qt.MiterJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        for rect in gt_rects:
+            painter.drawRect(rect)
 
     painter.setFont(font)
     for spot, text, color in tags:

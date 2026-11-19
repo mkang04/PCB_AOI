@@ -24,13 +24,17 @@ def thumb_icon(thumb, box, kind):
     """썸네일 위에 결과 칸과 같은 규칙으로 BBox를 그린다: 결함 빨간 실선, 미검출 정답 초록 점선."""
     pixmap = QPixmap.fromImage(to_qimage(thumb))
     painter = QPainter(pixmap)
-    if kind == "미검출":
-        pen = QPen(QColor(theme.BBOX_GT), theme.BBOX_WIDTH, Qt.DashLine)
-    else:
-        pen = QPen(QColor(theme.BBOX_DEFECT), theme.BBOX_WIDTH)
-    painter.setPen(pen)
     x1, y1, x2, y2 = box
-    painter.drawRect(QRectF(x1, y1, x2 - x1, y2 - y1))
+    rect = QRectF(x1, y1, x2 - x1, y2 - y1)
+    if kind == "미검출":
+        # 결과 칸과 같게 어두운 테두리 위에 초록 점선을 그려 흰 바탕에서도 보이게 한다.
+        pens = [QPen(QColor(theme.BBOX_GT_HALO), theme.BBOX_GT_HALO_WIDTH),
+                QPen(QColor(theme.BBOX_GT), theme.BBOX_WIDTH, Qt.DashLine)]
+    else:
+        pens = [QPen(QColor(theme.BBOX_DEFECT), theme.BBOX_WIDTH)]
+    for pen in pens:
+        painter.setPen(pen)
+        painter.drawRect(rect)
     painter.end()
     return QIcon(pixmap)
 

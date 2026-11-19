@@ -33,6 +33,10 @@ WORKBENCH_TEXT_SUB = "#A3A3AD"  # 칸 설명·범례·빈 칸 문구 (작업대 
 BBOX_DEFECT = "#FF2D2D"
 BBOX_GT = "#1FBF5B"
 BBOX_GT_LABEL_BG = "#2F7D4F"   # 미검출 정답 이름표 바탕(흰 글자 대비를 위해 양호 글자색 사용)
+# 정답 점선 아래 어두운 테두리: 흰 바탕(기판 빈 곳)에서도 초록 점선이 보이게 한다
+BBOX_GT_HALO = WORKBENCH_BG
+BBOX_GT_HALO_WIDTH = 4
+BBOX_GT_OFFSET = 4   # 정답 BBox를 화면 기준 이만큼(px) 바깥으로 그려 결함 BBox에 가리지 않게 한다
 BBOX_WIDTH = 2
 BBOX_SELECTED_WIDTH = 3
 BBOX_SELECTED_FILL_ALPHA = 0.15
