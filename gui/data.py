@@ -1,4 +1,7 @@
-"""대시보드 데이터 위치와 기록 읽기 (경로·JSON·CSV만 다루고 영상 처리는 하지 않는다)."""
+"""대시보드 데이터 위치와 기록 읽기 (경로·JSON·CSV만 다루고 영상 처리·검출은 하지 않는다).
+
+검출 데이터셋(4-0이 만든 DeepPCB-warped-detection), YOLO 학습 결과(6-4), 검출기 비교 결과(6-3)를 읽는다.
+"""
 
 import csv
 import json
@@ -7,210 +10,126 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# 실행 시각별 결과 폴더 고르기는 3-x 스크립트와 같은 tools/run_paths.py를 쓴다.
+# 실행 시각별 결과 폴더 고르기·manifest 읽기는 tools/의 공통 모듈을 쓴다.
 sys.path.insert(0, str(PROJECT_ROOT / "tools"))
-import run_paths  # noqa: E402
-DEFAULT_DATA_ROOT = PROJECT_ROOT / "dataset"
+import detection_experiment  # noqa: E402
+
+DEFAULT_DATASET = detection_experiment.DATASET          # dataset/DeepPCB-warped-detection
+DEFAULT_RUNS = PROJECT_ROOT / "outputs" / "yolo"        # 6-4 YOLO11s 학습 폴더(yolo_날짜시간)
+COMPARISON_DIR = PROJECT_ROOT / "outputs" / "detector_comparison"
+TEMPLATE_ROOT = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
 OUTPUT_DIR = PROJECT_ROOT / "outputs" / "dashboard"
+CLASS_NAMES = detection_experiment.CLASS_NAMES          # YOLO class_id 0~5 순서
+EVAL_IOU = .3                                           # 6-3 비교의 주 지표와 같은 IoU 기준(클래스 일치)
 
-REGISTRATION_DIR = Path("akaze_inspection/registration_test")
-DEFECTS_DIR = Path("akaze_inspection/defects_test_classified")
-DEFECTS_RUN_BASE = Path("akaze_inspection/defects_test")   # 3-3 --split test 실행별 폴더 이름의 앞부분
-CLASSIFIER_PATH = Path("akaze_inspection/classifier/model.yml")
-COMPARE_CSV = Path("akaze_failure_compare.csv")
-BEST_JSON = Path("akaze_inspection/comparison/best.json")
-STATUS_ORDER = ("ok", "review", "failed")
-# 다른 컴퓨터에서 저장된 절대 경로를 데이터 폴더 기준으로 바꿀 때 쓰는 기준 폴더 이름
-ANCHORS = ("akaze_inspection", "DeepPCB", "warped_persp0")
+# 검사 이미지 필터: (표시 이름, 조건 키). 데이터셋 분할 이름 또는 suspect(오검출·미검출 있음)·file(직접 연 영상)
+FILTERS = [("test 전체", "test"), ("val 전체", "val"), ("오검출·미검출 있음", "suspect"), ("직접 연 영상", "file")]
+SPLIT_TEXT = {"test": "test", "val": "val", "file": "직접 연 영상"}
 
-# 정합 상태 폴더 → 배지와 같은 문구 (집계 전 목록 표시용)
-STATUS_TEXT = {"ok": "정합 양호", "review": "검토 필요", "failed": "정합 실패"}
-STATUS_STATE = {"ok": "ok", "review": "review", "failed": "failed"}
-
-# 검사 이미지 필터: (표시 이름, 조건 키)
-FILTERS = [("전체", None), ("정합 양호", "ok"), ("검토 필요", "review"), ("정합 실패", "failed"),
-           ("오검출·미검출 있음", "suspect")]
-
-# best.json selection_rule 항목 → 한국어
-SELECTION_RULE_KO = {"min ok_over_10px": "양호 중 10px 초과 최소", "max ok_under_3px": "양호 중 3px 이하 최대",
-                     "min failed": "실패 최소", "min enabled options": "켜는 옵션 최소"}
-
-# 1.9 결함 종류 한글 이름
+# 결함 종류 한글 이름 (1.9)
 KIND_KO = {"open": "단선", "short": "합선", "mousebite": "마우스바이트",
            "spur": "돌기", "copper": "잔동", "pin-hole": "핀홀"}
 
-# 정합 비교 표에 보여줄 열: (CSV 열, 표 제목, 형식)
+# 비교 결과의 방법 이름 → 표시 이름 (method "yolo"는 버전 구분 전 비교의 YOLO11s)
+METHOD_NAMES = {"rf": "RF (AKAZE)", "rfdetr": "RF-DETR", "yolo": "YOLO11s", "yolo11s": "YOLO11s",
+                "yolov8s": "YOLOv8s", "yolo26s": "YOLO26s"}
+GUI_METHODS = ("yolo11s", "yolo")   # 대시보드가 쓰는 모델의 비교 결과 이름
+
+# 모델 비교 표에 보여줄 열: (summary.csv 열, 표 제목, 형식)
 COMPARE_COLUMNS = [
-    ("setting", "설정", "text"),
-    ("threshold", "threshold", "text"),
-    ("ratio", "ratio", "text"),
-    ("ok", "양호", "int"),
-    ("review", "검토", "int"),
-    ("failed", "실패", "int"),
-    ("ok_rate", "양호\n비율", "percent"),
-    ("ok_under_3px", "양호 중\n3px 이하", "int"),
-    ("ok_grid_error_mean_px", "양호 평균\n오차(px)", "float2"),
-    ("ok_over_10px", "양호 중\n10px 초과", "int"),
-    ("time_mean_ms", "평균\n시간(ms)", "float1"),
-    ("failed_to_ok", "실패→\n양호", "int"),
-    ("new_good", "새로\n좋아짐", "int"),
-    ("new_bad", "새로\n나빠짐", "int"),
-    ("net_good_gain", "순이득", "int"),
+    ("method", "모델", "method"),
+    ("threshold", "임계값", "float2"),
+    ("f1", "F1", "float3"),
+    ("precision", "정밀도", "float3"),
+    ("recall", "재현율", "float3"),
+    ("tp", "일치", "int"),
+    ("fp", "오검출", "int"),
+    ("fn", "미검출", "int"),
+    ("location_f1", "위치만\nF1", "float3"),
+    ("mean_ms", "평균\n시간(ms)", "float1"),
 ]
 
 
 @dataclass(frozen=True)
 class Sample:
     id: str
-    status: str
-    folder: Path
+    split: str            # test, val, file(직접 연 영상)
+    image: Path
+    record: dict | None   # manifest 기록 (직접 연 영상은 None)
 
 
-def kind_text(candidate):
-    name = candidate.get("class_name")
+def kind_text(box):
+    name = box.get("class_name")
     if not name:
         return "-"
     return f"{name} ({KIND_KO.get(name, name)})"
-
-
-def local_path(value, root):
-    # 팀원 컴퓨터의 절대 경로를 현재 데이터 폴더 아래 경로로 바꾼다.
-    if not value:
-        return None
-    path = Path(value)
-    if path.exists():
-        return path
-    parts = str(value).replace("\\", "/").split("/")
-    for anchor in ANCHORS:
-        if anchor in parts:
-            return Path(root).joinpath(*parts[parts.index(anchor):])
-    return path
 
 
 def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def _latest_run(base):
-    # 3-2·3-3은 실행마다 '<이름>_YYYYMMDD_HHMMSS_ffffff' 폴더를 새로 만든다(tools/run_paths.py).
-    # 그중 가장 최근에 끝난 실행을 고르고, 없으면 None.
-    try:
-        found = run_paths.latest_run(base)
-    except OSError:
-        return None
-    return found if found != Path(base) else None
+def load_samples(dataset):
+    """검출 데이터셋의 val·test 영상 목록. 반환: (manifest, Sample 목록)."""
+    # 파일 해시 검사(1,500장)는 6-4·6-3이 하므로 대시보드는 열 때 기다리지 않도록 건너뛴다.
+    manifest = detection_experiment.load_manifest(Path(dataset), verify_files=False)
+    samples = [Sample(r["id"], r["split"], Path(dataset) / r["image"], r)
+               for r in manifest["records"] if r["split"] in ("val", "test")]
+    return manifest, sorted(samples, key=lambda s: s.id)
 
 
-def registration_dir(root):
-    """test 정합 결과 폴더: 실행 시각별 최신 완료 결과 → 없으면 고정 폴더(registration_test)."""
-    base = Path(root) / REGISTRATION_DIR
-    return _latest_run(base) or base
+def file_sample(path):
+    path = Path(path)
+    return Sample(path.stem, "file", path, None)
 
 
-def defects_dir(root):
-    """test 결함 추출 결과 폴더: 실행 시각별 최신 완료 결과(defects_test_…) → 없으면 분류 결과 고정 폴더."""
-    return _latest_run(Path(root) / DEFECTS_RUN_BASE) or Path(root) / DEFECTS_DIR
+def template_path(record):
+    # DeepPCB 원본 기준 영상: PCBData/group00041/00041/00041000_temp.jpg
+    group = record.get("group", "")
+    return TEMPLATE_ROOT / group / group.removeprefix("group") / f"{record['id']}_temp.jpg"
 
 
-def list_samples(root):
-    samples = []
-    base = registration_dir(root)
-    for status in STATUS_ORDER:
-        folder = base / status
-        if folder.is_dir():
-            samples += [Sample(d.name, status, d) for d in folder.iterdir() if (d / "diagnosis.json").is_file()]
-    return sorted(samples, key=lambda s: s.id)
+def truth_boxes(record):
+    # 정답: [x1, y1, x2, y2, class_id(0~5)] (검사 영상 좌표)
+    return [[*t["bbox"], t["class_id"]] for t in (record or {}).get("truth", [])]
 
 
-def read_reviews(root):
-    path = registration_dir(root) / "manual_reviews.csv"
-    if not path.is_file():
-        return {}
-    with path.open(encoding="utf-8-sig", newline="") as handle:
-        return {(row["status"], row["id"]): row["judgment"] for row in csv.DictReader(handle)}
+def _comparisons():
+    # 6-3 compare 결과 폴더(comparison.json이 있는 폴더)를 시작 시각 순으로
+    found = []
+    for path in COMPARISON_DIR.glob("*/comparison.json"):
+        try:
+            found.append((read_json(path).get("started_at", ""), path.parent))
+        except (OSError, ValueError):
+            continue
+    return [folder for _, folder in sorted(found)]
 
 
-def read_record(root, sample):
-    # 정합 진단 기록을 읽고 경로를 현재 데이터 폴더 기준으로 바꾼다.
-    record = read_json(sample.folder / "diagnosis.json")
-    for key in ("reference_path", "label_path", "moving_path"):
-        if record.get(key):
-            record[key] = str(local_path(record[key], root))
-    config = dict(record.get("config") or {})
-    if config.get("data"):
-        config["data"] = str(local_path(config["data"], root))
-    record["config"] = config
-    return record
+def gui_threshold():
+    """대시보드 모델(YOLO11s)의 val 선택 임계값. 반환: (임계값, 비교 폴더) 또는 (None, None).
+
+    가장 최근 비교 결과 중 YOLO11s가 들어 있는 것을 쓴다(6-3이 val F1 최대로 고른 값).
+    """
+    for folder in reversed(_comparisons()):
+        methods = read_json(folder / "comparison.json").get("methods", {})
+        for name in GUI_METHODS:
+            if methods.get(name, {}).get("threshold") is not None:
+                return float(methods[name]["threshold"]), folder
+    return None, None
 
 
-def gt_label_path(record):
-    # DeepPCB 정답 라벨(temp 좌표) 위치
-    label_path = record.get("label_path")
-    if not label_path or not Path(label_path).is_file():
-        return None
-    label = read_json(label_path)
-    path = Path(record["config"].get("data", "")) / label["src_label"]
-    return path if path.is_file() else None
-
-
-def stored_defects(root, sample_id):
-    path = defects_dir(root) / sample_id / "candidates.json"
-    if not path.is_file():
-        return None
-    result = read_json(path)
-    result["inspection_image_path"] = str(local_path(result.get("inspection_image_path"), root) or "")
-    result["diff_path"] = str(path.parent / "diff.png")
-    return result
-
-
-def registration_badge(record, judgment):
-    # 정합 결과 배지: (문구, 상태, 보조 설명)
-    reason = record.get("reason") or record.get("alignment_reason")
-    if judgment is not None:
-        # 수동 판정 값(정합 양호/정합 불량)을 규칙 1.7의 배지 문구로 바꾼다.
-        badge = {"정합 양호": ("정합 양호", "ok"), "정합 불량": ("정합 실패", "failed")}
-        text, state = badge.get(judgment, ("검토 필요", "review"))
-        return text, state, "수동 판정"
-    if record.get("status") == "ok":
-        if record.get("white_forced_ok"):
-            return "정합 양호 (흰 바탕)", "ok", None
-        if record.get("alignment_status", "ok") == "ok":
-            return "정합 양호", "ok", None
-        return "검토 필요", "review", reason
-    if record.get("status") == "review":
-        return "검토 필요", "review", reason
-    return "정합 실패", "failed", reason
-
-
-def classifier_path(root, default):
-    # 데이터 폴더의 분류 모델을 먼저 쓰고, 없으면 3-3 기본 경로를 쓴다.
-    path = Path(root) / CLASSIFIER_PATH
-    return path if path.is_file() else Path(default)
-
-
-def load_compare(root):
-    # akaze_failure_compare.csv와 채택 설정(best.json)을 읽는다.
-    path = Path(root) / COMPARE_CSV
-    if not path.is_file():
-        return None
-    with path.open(encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    best_path = Path(root) / BEST_JSON
-    adopted, rule = None, None
-    if best_path.is_file():
-        best = read_json(best_path)
-        if best.get("selection_rule"):
-            rule = " → ".join(SELECTION_RULE_KO.get(p.strip(), p.strip()) for p in best["selection_rule"].split(","))
-        for index, row in enumerate(rows):
-            try:
-                same = all(abs(float(row[key]) - float(best[key])) < 1e-9
-                           for key in ("threshold", "ratio", "nfeatures") if key in best)
-            except (KeyError, ValueError, TypeError):
-                same = False
-            if same and str(row.get("bidirectional_ratio")) == str(best.get("bidirectional_ratio")):
-                adopted = index
-                break
-    return dict(path=path, rows=rows, adopted=adopted, rule=rule)
+def load_compare():
+    """모델 비교 표: 비교 결과마다 test 전체·IoU 0.3 행(summary.csv). 오래된 것부터."""
+    tables = []
+    for folder in _comparisons():
+        path = folder / "summary.csv"
+        if not path.is_file():
+            continue
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            rows = [r for r in csv.DictReader(handle) if r["scope"] == "test_all" and float(r["iou"]) == EVAL_IOU]
+        if rows:
+            tables.append(dict(folder=folder, rows=rows, images=rows[0].get("images")))
+    return tables
 
 
 def format_value(value, kind):
@@ -219,12 +138,14 @@ def format_value(value, kind):
     try:
         if kind == "int":
             return f"{int(float(value)):,}"
-        if kind == "percent":
-            return f"{float(value) * 100:.1f}%"
         if kind == "float1":
             return f"{float(value):.1f}"
         if kind == "float2":
             return f"{float(value):.2f}"
+        if kind == "float3":
+            return f"{float(value):.3f}"
+        if kind == "method":
+            return METHOD_NAMES.get(value, value)
     except ValueError:
         pass
     return str(value)
