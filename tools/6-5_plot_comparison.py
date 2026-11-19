@@ -74,6 +74,15 @@ def methods_of(keys):
     return [(k, *STYLES[k]) for k in keys]
 
 
+def spread(values, gap):
+    """글자 y 위치가 gap보다 가까우면 위에서부터 아래로 밀어 겹치지 않게 한다."""
+    placed, last = {}, None
+    for key, value in sorted(values.items(), key=lambda item: -item[1]):
+        y = value if last is None else min(value, last - gap)
+        placed[key] = last = y
+    return placed
+
+
 def hardware_label(provenance):
     hw = provenance.get("hardware") or provenance.get("training", {}).get("hardware") or {}
     if hw.get("gpu"):
@@ -113,17 +122,22 @@ def plot_comparison(comparison, out):
 
     # 3) IoU 기준에 따른 F1 변화
     fig, ax = plt.subplots(figsize=(6, 3.4))
-    lows = []
+    pairs = {key: [test[key]["0.3"]["classification"]["f1"], test[key]["0.5"]["classification"]["f1"]]
+             for key, *_ in METHODS}
+    lows = [v for ys in pairs.values() for v in ys]
+    bottom, top = round(min(lows) - .02, 2), round(max(lows) + .015, 2)
+    # 값이 붙어 있으면 글자가 겹치므로 글자 위치만 최소 간격으로 벌린다(점 위치는 그대로)
+    left = spread({k: ys[0] for k, ys in pairs.items()}, (top - bottom) * .06)
+    right = spread({k: ys[1] for k, ys in pairs.items()}, (top - bottom) * .06)
     for key, name, color, marker in METHODS:
-        ys = [test[key]["0.3"]["classification"]["f1"], test[key]["0.5"]["classification"]["f1"]]
-        lows += ys
+        ys = pairs[key]
         ax.plot([0, 1], ys, color=color, linewidth=2, marker=marker, markersize=8,
                 markeredgecolor="white", markeredgewidth=1.5, label=name)
-        ax.text(1.04, ys[1], f"{name} {ys[1]:.3f}", va="center", fontsize=9, color=INK)
-        ax.text(-.04, ys[0], f"{ys[0]:.3f}", va="center", ha="right", fontsize=9, color=MUTED)
+        ax.text(1.04, right[key], f"{name} {ys[1]:.3f}", va="center", fontsize=9, color=INK)
+        ax.text(-.04, left[key], f"{ys[0]:.3f}", va="center", ha="right", fontsize=9, color=MUTED)
     ax.set_xticks([0, 1], ["IoU 0.3", "IoU 0.5 (박스 위치를 더 엄격히)"])
     ax.set_xlim(-.3, 1.6)
-    ax.set_ylim(round(min(lows) - .02, 2), round(max(lows) + .015, 2))
+    ax.set_ylim(bottom, top)
     ax.set_ylabel("F1 (test 499장)")
     ax.grid(axis="x", visible=False)
     ax.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=len(METHODS))
@@ -209,6 +223,30 @@ def plot_yolo(run, out):
             print("복사", out / f"{model}_{name}")
 
 
+def plot_training_compare(runs, out):
+    """여러 YOLO 학습의 val mAP50-95 곡선을 한 그림에 겹쳐 그린다(같은 눈금이라 한 축)."""
+    fig, ax = plt.subplots(figsize=(8, 3.6))
+    for run in runs:
+        model = Path(json.loads((run / "summary.json").read_text(encoding="utf-8-sig"))["model"]).stem
+        name, color, marker = STYLES.get(model, (model, MUTED, "o"))
+        with (run / "train/results.csv").open(encoding="utf-8-sig") as handle:
+            rows = [{k.strip(): float(v) for k, v in r.items()} for r in csv.DictReader(handle)]
+        epochs = [int(r["epoch"]) for r in rows]
+        scores = [r["metrics/mAP50-95(B)"] for r in rows]
+        best = max(range(len(rows)), key=scores.__getitem__)
+        ax.plot(epochs, scores, color=color, linewidth=2, label=name)
+        ax.scatter([epochs[best]], [scores[best]], s=80, color=color, marker=marker, edgecolor="white",
+                   linewidth=2, zorder=4)
+        ax.annotate(f"{name} best {epochs[best]}", (epochs[best], scores[best]), textcoords="offset points",
+                    xytext=(0, 8), ha="center", fontsize=8, color=INK)
+        ax.text(epochs[-1] + .4, scores[-1], "종료", va="center", fontsize=8, color=MUTED)
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("val mAP50-95 (높을수록 좋음)")
+    ax.set_ylim(0, .9)
+    ax.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=len(runs))
+    save(fig, out / "fig8_training_compare.png")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--comparison", type=Path, required=True)
@@ -219,6 +257,8 @@ def main():
     plot_comparison(args.comparison, args.output)
     for run in args.yolo_run:
         plot_yolo(run, args.output)
+    if len(args.yolo_run) > 1:
+        plot_training_compare(args.yolo_run, args.output)
 
 
 if __name__ == "__main__":
