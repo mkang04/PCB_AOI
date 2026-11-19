@@ -1,10 +1,12 @@
-"""정합 실패·리뷰 검토 GUI
+"""자동 정상·실패·리뷰 검토 및 수동 회전·이동 정합 GUI
 
 실행: python tools/3-2-1_akaze_review_ui.py
 python tools/3-2-1_akaze_review_ui.py --split test
 기본은 최신 완료 실행이며, --results로 특정 실행 폴더를 지정할 수 있다.
 휠=확대/축소, 드래그=이동. 판단과 메모는 선택 변경 시 자동 저장한다.
 원본 진단은 수정하지 않고 결과 폴더의 manual_reviews.csv에 저장한다.
+자동 정상도 목록에 표시하고 기본 수동 판정은 정상으로 기록한다(review_origin=auto_ok_default).
+'수동 정합 화면'에서 3-2-2 편집기로 전환하며, 보정 H는 이미지별 manual_alignment.json에 저장한다.
 """
 
 import argparse
@@ -21,11 +23,12 @@ from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QImage, QPixmap, QPainter, QFont, QFontDatabase, QColor
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
     QLabel, QPushButton, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
-    QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox)
+    QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox, QStackedWidget)
 
 from run_paths import latest_run
 
 registration = importlib.import_module("3-2_akaze_registration")
+manual_alignment = importlib.import_module("3-2-2_manual_alignment")
 PROJECT_ROOT, imread_gray = registration.PROJECT_ROOT, registration.imread_gray
 
 
@@ -36,10 +39,27 @@ REASONS = {
     "transform_not_estimated": "변환 추정 불가", "inlier_mask_missing": "내점 판정 없음",
     "invalid_transform": "유효하지 않은 변환", "opencv_error": "OpenCV 오류", "input_error": "입력 오류"}
 JUDGMENTS = ["미검토", "정합 양호", "정합 불량", "판단 어려움"]
+JUDGMENT_LABELS = {"미검토": "미검토", "정합 양호": "수동 정합 정상", "정합 불량": "수동 정합 불량", "판단 어려움": "판단 어려움"}
 STATUS_NAMES = {"failed": "실패", "review": "리뷰 필요", "ok": "성공"}
 STATUS_COLORS = {"failed": "#972e2b", "review": "#81430d", "ok": "#28734b"}
 STATUS_BACKGROUNDS = {"failed": "#f9e9e7", "review": "#fff0dc", "ok": "#e5f2e9"}
 STATUS_BORDERS = {"failed": "#d7aaa5", "review": "#d9b485", "ok": "#9fbea9"}
+
+
+def judgment_for(record, saved):
+    return saved.get(record["key"], {}).get("judgment", "정합 양호" if record["status"] == "ok" else "미검토")
+
+
+def write_reviews(root, saved):
+    if not saved:
+        return
+    fields = list(dict.fromkeys(key for entry in saved.values() for key in entry))
+    temporary = root / "manual_reviews.csv.tmp"
+    with temporary.open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(saved.values())
+    temporary.replace(root / 'manual_reviews.csv')
 
 
 def configure_font(app):
@@ -138,6 +158,11 @@ class ReviewWindow(QMainWindow):
         open_button = QPushButton("결과 폴더 열기")
         open_button.clicked.connect(self.choose_root)
         top.addWidget(open_button)
+        self.edit_toggle = QPushButton("수동 정합 화면")
+        self.edit_toggle.setCheckable(True)
+        self.edit_toggle.setEnabled(False)
+        self.edit_toggle.toggled.connect(self.toggle_editor)
+        top.addWidget(self.edit_toggle)
         self.heading = QLabel()
         self.heading.setStyleSheet("font-weight: bold;")
         top.addWidget(self.heading, 1)
@@ -151,13 +176,15 @@ class ReviewWindow(QMainWindow):
         left.setObjectName("reviewListPanel")
         ll = QVBoxLayout(left)
         self.status_filter = QComboBox()
-        for name, value in [("전체 상태", ""), ("리뷰 필요", "review"), ("실패", "failed")]:
+        for name, value in [("전체 상태", ""), ("자동 정상", "ok"), ("리뷰 필요", "review"), ("실패", "failed")]:
             self.status_filter.addItem(name, value)
         self.reason_filter = QComboBox()
         self.search = QLineEdit()
         self.search.setPlaceholderText("이미지 ID 검색")
         self.judgment_filter = QComboBox()
-        self.judgment_filter.addItems(["모든 검토 상태"] + JUDGMENTS)
+        self.judgment_filter.addItem("모든 검토 상태", "")
+        for judgment in JUDGMENTS:
+            self.judgment_filter.addItem(JUDGMENT_LABELS[judgment], judgment)
         for widget in (self.status_filter, self.reason_filter, self.judgment_filter, self.search):
             ll.addWidget(widget)
         self.items = QListWidget()
@@ -188,7 +215,12 @@ class ReviewWindow(QMainWindow):
             button = QPushButton(title)
             button.clicked.connect(action)
             nav.addWidget(button)
-        split.addWidget(middle)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(middle)
+        self.editor = manual_alignment.ManualAlignment(ImageView)
+        self.editor.saved.connect(self.manual_saved)
+        self.stack.addWidget(self.editor)
+        split.addWidget(self.stack)
         right = QWidget()
         right.setObjectName("reviewDetailsPanel")
         rl = QVBoxLayout(right)
@@ -207,7 +239,8 @@ class ReviewWindow(QMainWindow):
         rl.addWidget(self.info)
         rl.addWidget(QLabel("사람의 검토 판단 (코드 판정은 유지)"))
         self.judgment = QComboBox()
-        self.judgment.addItems(JUDGMENTS)
+        for judgment in JUDGMENTS:
+            self.judgment.addItem(JUDGMENT_LABELS[judgment], judgment)
         for index, color in [(0, "#655449"), (1, STATUS_COLORS["ok"]),
                               (2, STATUS_COLORS["failed"]), (3, STATUS_COLORS["review"])]:
             self.judgment.setItemData(index, QColor(color), Qt.ForegroundRole)
@@ -277,6 +310,7 @@ class ReviewWindow(QMainWindow):
         # 메모·검색 입력과 대화상자의 키 입력은 그대로 유지한다.
         if (event.type() == QEvent.KeyPress and self.isActiveWindow()
                 and QApplication.activeModalWidget() is None
+                and self.stack.currentIndex() == 0
                 and event.modifiers() == Qt.NoModifier
                 and event.key() in (Qt.Key_D, Qt.Key_A, Qt.Key_S, Qt.Key_W,
                                     Qt.Key_Q, Qt.Key_E, Qt.Key_F)):
@@ -309,9 +343,9 @@ class ReviewWindow(QMainWindow):
             self.statusBar().showMessage("저장하지 않은 변경 사항이 있습니다")
 
     def update_manual_badge(self):
-        text = self.judgment.currentText()
+        text = self.judgment.currentData()
         status = {"정합 양호": "ok", "정합 불량": "failed", "판단 어려움": "review"}.get(text)
-        self.manual_badge.setText("사람 검토: " + text)
+        self.manual_badge.setText(JUDGMENT_LABELS.get(text, text or "미검토"))
         self.manual_badge.setStyleSheet(f"padding: 6px; border-radius: 5px; color: {STATUS_COLORS.get(status, '#655449')}; background: {STATUS_BACKGROUNDS.get(status, '#eee5d9')};")
 
     def choose_root(self):
@@ -327,17 +361,23 @@ class ReviewWindow(QMainWindow):
             # 최신 분리 폴더 및 초기 실패 전용 폴더 모두 지원한다.
             for p in sorted(root.rglob("diagnosis.json")):
                 data = json.loads(p.read_text(encoding="utf-8"))
-                if data.get("status") in ("review", "failed"):
+                if data.get("status") in ("ok", "review", "failed"):
                     data["folder"] = p.parent
                     data["key"] = data["status"] + ":" + data["id"]
                     records.append(data)
             if not records:
-                raise ValueError("실패·리뷰 diagnosis.json이 없는 폴더입니다")
+                raise ValueError("정합 diagnosis.json이 없는 폴더입니다")
             saved = {}
             if (root / "manual_reviews.csv").exists():
                 with (root / "manual_reviews.csv").open(encoding="utf-8-sig", newline="") as f:
                     for row in csv.DictReader(f):
                         saved[row["status"] + ":" + row["id"]] = row
+            for record in records:
+                if record["status"] == "ok" and record["key"] not in saved:
+                    saved[record["key"]] = dict(id=record["id"], status="ok", judgment="정합 양호",
+                        notes="", updated_at="", diagnosis_path=str(record["folder"] / "diagnosis.json"),
+                        review_origin="auto_ok_default")
+            write_reviews(root, saved)
         except (OSError, ValueError, KeyError) as exc:
             QMessageBox.warning(self, "불러오기 실패", str(exc))
             return
@@ -361,16 +401,16 @@ class ReviewWindow(QMainWindow):
         self.items.clear()
         target = 0
         for record in self.records:
-            judgment = self.saved.get(record["key"], {}).get("judgment", "미검토")
+            judgment = judgment_for(record, self.saved)
             if self.status_filter.currentData() and record["status"] != self.status_filter.currentData():
                 continue
             if self.reason_filter.currentData() and self.reason_filter.currentData() not in (record.get("reason") or "").split("|"):
                 continue
             if self.search.text().strip() not in record["id"]:
                 continue
-            if self.judgment_filter.currentIndex() and judgment != self.judgment_filter.currentText():
+            if self.judgment_filter.currentIndex() and judgment != self.judgment_filter.currentData():
                 continue
-            item = QListWidgetItem(f"{record['id']}  · {STATUS_NAMES[record['status']]}\n검토: {judgment}")
+            item = QListWidgetItem(f"{record['id']}  · {STATUS_NAMES[record['status']]}\n{JUDGMENT_LABELS.get(judgment, judgment)}")
             item.setForeground(QColor(STATUS_COLORS[record['status']]))
             item.setData(Qt.UserRole, record)
             self.items.addItem(item)
@@ -379,8 +419,8 @@ class ReviewWindow(QMainWindow):
         self.items.blockSignals(False)
         self.current = None
         self.count_label.setText(f"표시 {self.items.count()} / 전체 {len(self.records)}건")
-        counts = {s: sum(r['status'] == s for r in self.records) for s in ('review','failed')}
-        self.heading.setText(f"리뷰 필요 {counts['review']} · 실패 {counts['failed']}")
+        counts = {s: sum(r['status'] == s for r in self.records) for s in ('ok','review','failed')}
+        self.heading.setText(f"자동 정상 {counts['ok']} · 리뷰 필요 {counts['review']} · 실패 {counts['failed']}")
         self.heading.setToolTip(str(self.root))
         if self.items.count():
             self.items.setCurrentRow(target)
@@ -393,6 +433,8 @@ class ReviewWindow(QMainWindow):
             self.notes.clear()
             self.view.scene().clear()
             self.caption.setText("조건에 맞는 이미지가 없습니다")
+            self.edit_toggle.setEnabled(False)
+            self.editor.setEnabled(False)
 
     def select_item(self, item, previous):
         if not self.save_current():
@@ -407,7 +449,7 @@ class ReviewWindow(QMainWindow):
         r = self.current
         saved = self.saved.get(r["key"], {})
         self.loading = True
-        self.judgment.setCurrentText(saved.get("judgment", "미검토"))
+        self.judgment.setCurrentIndex(self.judgment.findData(judgment_for(r, self.saved)))
         self.notes.setPlainText(saved.get("notes", ""))
         self.loading = False
         self.dirty = False
@@ -424,10 +466,53 @@ class ReviewWindow(QMainWindow):
             f"정방향 매칭: {r.get('forward_ratio_matches', '—')}\n양방향 대응점: {r.get('matches', '—')}\n"
             f"내점: {r.get('inliers') if r.get('inliers') is not None else '미계산'}\n"
             f"분포 면적: {coverage_text}\n기하 검사: {r.get('geometry_ok', '미계산')}")
+        if saved.get("review_origin") == "auto_ok_default":
+            self.info.setText(self.info.text() + "\n\n자동 정상의 기본 수동 판정입니다. 직접 확인 후 불량으로 변경할 수 있습니다.")
         model_item = self.mode.model().item(self.mode.findText("오버레이"))
-        model_item.setEnabled(r.get("H") is not None)
-        if self.mode.currentText() == "오버레이" and r.get("H") is None:
+        has_transform = r.get("H") is not None or (r['folder'] / 'manual_alignment.json').exists()
+        model_item.setEnabled(has_transform)
+        if self.mode.currentText() == "오버레이" and not has_transform:
             self.mode.setCurrentIndex(0)
+        self.render()
+        self.edit_toggle.setEnabled(True)
+        self.editor.setEnabled(True)
+        if self.edit_toggle.isChecked():
+            self.load_editor()
+
+    def load_editor(self):
+        try:
+            r = self.current
+            moving = imread_gray(portable_path(r['moving_path']))
+            reference = imread_gray(portable_path(r['reference_path']))
+            self.editor.load(r, moving, reference)
+            self.stack.setCurrentIndex(1)
+            return True
+        except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
+            QMessageBox.warning(self, "수동 정합 불러오기 실패", str(exc))
+            self.editor.record = None
+            self.editor.dirty = False
+            self.edit_toggle.blockSignals(True)
+            self.edit_toggle.setChecked(False)
+            self.edit_toggle.blockSignals(False)
+            self.stack.setCurrentIndex(0)
+            return False
+
+    def toggle_editor(self, enabled):
+        if not self.save_current():
+            self.edit_toggle.blockSignals(True)
+            self.edit_toggle.setChecked(not enabled)
+            self.edit_toggle.blockSignals(False)
+            return
+        if enabled and self.current:
+            self.load_editor()
+        else:
+            self.stack.setCurrentIndex(0)
+            self.cache = {}
+            self.render()
+
+    def manual_saved(self):
+        self.cache = {}
+        self.mode.model().item(self.mode.findText("오버레이")).setEnabled(True)
         self.render()
 
     def render(self, *_):
@@ -450,10 +535,17 @@ class ReviewWindow(QMainWindow):
                     moving = imread_gray(portable_path(r['moving_path']))
                     reference = imread_gray(portable_path(r['reference_path']))
                     aligned = None
-                    if r.get('H') is not None:
-                        aligned = cv2.warpPerspective(moving, np.asarray(r['H'], dtype=float),
+                    manual_path = r['folder'] / 'manual_alignment.json'
+                    matrix = r.get('H')
+                    if manual_path.exists():
+                        data = json.loads(manual_path.read_text(encoding='utf-8'))
+                        if data['id'] != r['id'] or data['H_direction'] != 'warped_to_reference':
+                            raise ValueError('수동 H의 ID 또는 변환 방향이 다릅니다')
+                        matrix = data['H']
+                    if matrix is not None:
+                        aligned = cv2.warpPerspective(moving, np.asarray(matrix, dtype=float),
                             (reference.shape[1], reference.shape[0]), borderValue=255)
-                        if r.get('local') and (r['folder'] / 'aligned.png').exists():
+                        if not manual_path.exists() and r.get('local') and (r['folder'] / 'aligned.png').exists():
                             aligned = imread_gray(r['folder'] / 'aligned.png')
                     self.cache = dict(moving=moving, reference=reference, aligned=aligned)
                 c = self.cache
@@ -466,7 +558,7 @@ class ReviewWindow(QMainWindow):
                         raise ValueError("변환이 없어 오버레이를 만들 수 없습니다")
                     alpha = self.blend.value()/100
                     array = cv2.addWeighted(c['reference'], 1-alpha, c['aligned'], alpha, 0)
-                    caption = f"진단용 오버레이 · 검사 {self.blend.value()}% / 템플릿 {100-self.blend.value()}%"
+                    caption = f"{'수동 H' if (r['folder'] / 'manual_alignment.json').exists() else '자동 H'} 오버레이 · 검사 {self.blend.value()}% / 템플릿 {100-self.blend.value()}%"
             self.view.display(array)
             self.caption.setText(caption)
         except (OSError, ValueError, KeyError, cv2.error) as exc:
@@ -474,21 +566,18 @@ class ReviewWindow(QMainWindow):
             self.caption.setText(f"이 모드를 표시할 수 없습니다: {exc}")
 
     def save_current(self):
+        if hasattr(self, 'editor') and not self.editor.finish_edit():
+            return False
         if not self.current or not self.dirty:
             return True
         r = self.current
-        entry = dict(id=r['id'], status=r['status'], judgment=self.judgment.currentText(),
+        entry = dict(id=r['id'], status=r['status'], judgment=self.judgment.currentData(),
                      notes=self.notes.toPlainText(), updated_at=datetime.now().astimezone().isoformat(),
-                     diagnosis_path=str(r['folder'] / 'diagnosis.json'))
+                     diagnosis_path=str(r['folder'] / 'diagnosis.json'), review_origin="human")
         updated = dict(self.saved)
         updated[r['key']] = entry
-        temp = self.root / 'manual_reviews.csv.tmp'
         try:
-            with temp.open('w', encoding='utf-8-sig', newline='') as handle:
-                writer = csv.DictWriter(handle, fieldnames=list(entry))
-                writer.writeheader()
-                writer.writerows(updated.values())
-            temp.replace(self.root / 'manual_reviews.csv')
+            write_reviews(self.root, updated)
         except OSError as exc:
             QMessageBox.warning(self, "저장 실패", f"선택을 유지합니다. CSV가 엑셀에서 열려 있는지 확인하세요.\n{exc}")
             return False
@@ -496,7 +585,7 @@ class ReviewWindow(QMainWindow):
         self.dirty = False
         item = self.items.currentItem()
         if item and item.data(Qt.UserRole)['key'] == r['key']:
-            item.setText(f"{r['id']}  · {STATUS_NAMES[r['status']]}\n검토: {entry['judgment']}")
+            item.setText(f"{r['id']}  · {STATUS_NAMES[r['status']]}\n{JUDGMENT_LABELS[entry['judgment']]}")
         self.statusBar().showMessage(f"저장됨: {self.root / 'manual_reviews.csv'}", 6000)
         return True
 
