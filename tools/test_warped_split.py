@@ -49,6 +49,9 @@ class WarpedSplitTest(unittest.TestCase):
             metadata = json.loads((output/'labels/0.json').read_text(encoding='utf-8'))
             self.assertIn(metadata['split'], ('train','val','test'))
             self.assertEqual(metadata['params']['scale'], 1)
+            self.assertEqual(metadata['params']['tx'], 0)
+            self.assertEqual(metadata['params']['ty'], 0)
+            self.assertEqual(metadata['ranges']['max_persp_px'], 0)
 
 
 if __name__ == '__main__':
