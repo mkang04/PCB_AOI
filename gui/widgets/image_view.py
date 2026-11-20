@@ -32,11 +32,22 @@ class ZoomState(QObject):
     """네 칸이 같은 영역을 보도록 공유하는 확대 상태. view가 None이면 전체 보기."""
 
     changed = Signal()
+    hover_changed = Signal()
 
     def __init__(self):
         super().__init__()
         self.view = None
         self.image_size = None
+        # 마우스가 가리키는 영상 좌표와 그 칸. 다른 칸들이 같은 좌표에 십자 표시를 그린다.
+        self.hover = None
+        self.hover_source = None
+
+    def set_hover(self, point, source):
+        if point is None and self.hover is None:
+            return
+        self.hover = point
+        self.hover_source = source if point is not None else None
+        self.hover_changed.emit()
 
     def set_image_size(self, width, height):
         if self.image_size != (width, height):
@@ -241,7 +252,10 @@ class ImageCanvas(QWidget):
         self.low = []
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumSize(QSize(80, 60))
+        # 버튼을 누르지 않아도 마우스 이동을 받아 다른 칸에 위치를 알린다.
+        self.setMouseTracking(True)
         zoom.changed.connect(self._on_zoom)
+        zoom.hover_changed.connect(self.update)
 
     def set_image(self, image, empty_text="이미지 없음"):
         self.image = QPixmap.fromImage(image) if image is not None else None
@@ -369,14 +383,71 @@ class ImageCanvas(QWidget):
                         self.selected, self.show_gt, self.missed)
         elif self.draw_boxes == "all":
             paint_boxes(painter, origin, scale, shown, self.candidates, [], None, False, low=self.low, labels=False)
+        self._paint_cursor_mark(painter, origin, scale, shown)
         minimap = self._minimap_rect()
         if minimap is not None:
             self._paint_minimap(painter, minimap)
         self._paint_loading(painter)
 
+    def _paint_cursor_mark(self, painter, origin, scale, shown):
+        # 마우스가 가리키는 영상 좌표에 얇은 기준선(동서남북, 영상 끝까지)과 굵은 십자를 그린다.
+        # 기준선은 네 칸 모두, 굵은 십자는 마우스가 없는 칸에만 그린다(마우스 칸은 실제 커서가 있다).
+        point = self.zoom.hover
+        if point is None:
+            return
+        center = origin + point * scale
+        if not shown.contains(center):
+            return
+        gap, arm = theme.CURSOR_MARK_GAP, theme.CURSOR_MARK_GAP + theme.CURSOR_MARK_ARM
+        x, y = center.x(), center.y()
+
+        def cross(inner, outer_x0, outer_x1, outer_y0, outer_y1):
+            # 가운데 inner 반지름을 비운 동서남북 네 선분
+            return [(QPointF(outer_x0, y), QPointF(x - inner, y)), (QPointF(x + inner, y), QPointF(outer_x1, y)),
+                    (QPointF(x, outer_y0), QPointF(x, y - inner)), (QPointF(x, y + inner), QPointF(x, outer_y1))]
+
+        painter.save()
+        painter.setClipRect(shown)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        # 기준선: 1px, 흰 실선 위에 진한 회색 점선을 얹어 흰·검 번갈이로 어느 바탕에서도 보이게 한다.
+        guides = cross(arm, shown.left(), shown.right(), shown.top(), shown.bottom())
+        dash = QPen(QColor(theme.CURSOR_MARK), 1)
+        dash.setDashPattern([theme.CURSOR_GUIDE_DASH, theme.CURSOR_GUIDE_DASH])
+        for pen in (QPen(QColor(theme.CURSOR_MARK_OUTLINE), 1), dash):
+            painter.setPen(pen)
+            for start, end in guides:
+                painter.drawLine(start, end)
+        if self.zoom.hover_source is not self:
+            # 포인터: 굵은 진한 회색 십자 + 흰 외곽선
+            marks = cross(gap, x - arm, x + arm, y - arm, y + arm)
+            for color, width in ((theme.CURSOR_MARK_OUTLINE, theme.CURSOR_MARK_WIDTH + 2),
+                                 (theme.CURSOR_MARK, theme.CURSOR_MARK_WIDTH)):
+                pen = QPen(QColor(color), width)
+                pen.setCapStyle(Qt.SquareCap)
+                painter.setPen(pen)
+                for start, end in marks:
+                    painter.drawLine(start, end)
+        painter.restore()
+
     def _to_image(self, pos):
         origin, scale, _ = self._placement()
         return (pos - origin) / scale
+
+    def _update_hover(self, pos):
+        # 영상 안이면 그 좌표를, 영상 밖(작업대 여백)이면 없음을 다른 칸에 알린다.
+        if self.image is None:
+            self.zoom.set_hover(None, None)
+            return
+        point = self._to_image(pos)
+        inside = 0 <= point.x() < self.image.width() and 0 <= point.y() < self.image.height()
+        # 미니맵 위는 큰 영상의 그 자리를 가리키는 것이 아니므로 표시하지 않는다.
+        minimap = self._minimap_rect()
+        inside = inside and not (minimap is not None and minimap.contains(pos))
+        self.zoom.set_hover(point if inside else None, self)
+
+    def leaveEvent(self, event):
+        self.zoom.set_hover(None, None)
+        super().leaveEvent(event)
 
     def wheelEvent(self, event):
         if self.image is None:
@@ -399,6 +470,7 @@ class ImageCanvas(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):
+        self._update_hover(event.position())
         if self._press is None or self.image is None:
             return
         start, last, dragging = self._press

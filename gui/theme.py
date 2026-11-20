@@ -37,6 +37,13 @@ BBOX_GT_LABEL_BG = "#2F7D4F"   # 미검출 정답 이름표 바탕(흰 글자 �
 BBOX_GT_HALO = WORKBENCH_BG
 BBOX_GT_HALO_WIDTH = 4
 BBOX_GT_OFFSET = 4   # 정답 BBox를 화면 기준 이만큼(px) 바깥으로 그려 결함 BBox에 가리지 않게 한다
+# 마우스 위치 표시(다른 칸의 같은 좌표): 미니맵 보이는 영역 표시와 같은 진한 회색 + 흰 외곽선
+CURSOR_MARK = TEXT
+CURSOR_MARK_OUTLINE = "#FFFFFF"
+CURSOR_MARK_ARM = 10   # 십자 팔 길이(px)
+CURSOR_MARK_GAP = 3    # 가운데 비워 둘 반지름(px), 표시가 결함 픽셀을 가리지 않게 한다
+CURSOR_MARK_WIDTH = 3  # 십자(포인터) 굵기, 흰 외곽선은 이보다 2px 굵게
+CURSOR_GUIDE_DASH = 4  # 기준선(1px)의 흰/진한 회색 번갈이 길이(px): 흰 바탕·검은 동박 어디서나 보인다
 BBOX_WIDTH = 2
 BBOX_SELECTED_WIDTH = 3
 BBOX_SELECTED_FILL_ALPHA = 0.15
