@@ -6,8 +6,8 @@
 - H는 H[2][2] = 1 로 정규화해서 행 순서(3x3 리스트)로 저장한다.
 - 시드는 쌍 ID에서 만든다 (seed = int(id)). 누가 언제 돌려도 같은 결과가 나온다.
 - 템플릿은 건드리지 않는다. 한 쌍에 H는 하나다.
-- spec_version 2: 원근(모서리 흔들기)은 0으로 고정한다. 회전·크기·이동만 준다.
-  (회전·크기·이동 값은 spec 1과 같은 시드·같은 순서로 뽑으므로 spec 1과 동일하다.)
+- 기본 변형은 회전·이동만 적용한다. 크기·원근 변형은 기본 0이며 옵션으로 켤 수 있다.
+- spec_version 2 기준 데이터의 크기 변형(±5%)을 재현하려면 --max-scale 0.05를 지정한다.
 - 데이터셋 기준: 짝이 안 맞는 44000020, 90100034를 지운 1,499쌍
   (trainval 1,000 + test 499). 목록에 있어도 temp/test/라벨 중 하나라도 없으면 건너뛴다.
 
@@ -17,12 +17,15 @@
 
 사용 예
   python tools/0-1_make_warped.py --limit 5
+  python tools/0-1_make_warped.py --out dataset/warped_rigid  # 크기·원근 변형 없음
+  python tools/0-1_make_warped.py --max-scale 0.05           # 크기 변형 ±5% 사용
   python tools/0-1_make_warped.py --list assign_Mihyun.txt
   python tools/0-1_make_warped.py --verify      # 생성 결과를 기준 체크섬과 비교 (생성은 안 함)
 
 재현성
   tools/0-1_warped_checksums.sha256 에 기준 결과(1,499쌍, 2,998개 파일)의 SHA-256이 있다.
-  requirements.txt에 고정된 numpy·opencv 버전으로 기본값 그대로 실행하면 모두 일치해야 한다.
+  기존 체크섬은 크기 변형 ±5% 기준이다. 재현 시 --max-scale 0.05와 같은 numpy·opencv 버전이 필요하다.
+  크기 변형을 끈 새 데이터는 기존 체크섬과 일치하지 않는다.
 """
 
 import argparse
@@ -136,9 +139,9 @@ def main():
     ap.add_argument("--list", type=Path, nargs="*",
                     help="처리할 목록 파일(trainval.txt 형식). 없으면 trainval+test 전체")
     ap.add_argument("--limit", type=int, default=0, help="앞에서 N쌍만 처리 (0 = 전부)")
-    # 아래 기본값은 팀 합의값(spec_version 2). 두 사람 모두 옵션 없이 기본값으로 실행한다.
+    # 배율은 기본 1로 고정하며, 기존 팀 데이터 재현 시 --max-scale 0.05를 지정한다.
     ap.add_argument("--max-angle", type=float, default=5.0, help="회전 범위 ±도")
-    ap.add_argument("--max-scale", type=float, default=0.05, help="크기 범위 ±비율 (0.05 = ±5%%)")
+    ap.add_argument("--max-scale", type=float, default=0.0, help="크기 범위 ±비율 (기본 0 = 변형 없음, 0.05 = ±5%%)")
     ap.add_argument("--max-shift", type=float, default=20.0, help="이동 범위 ±픽셀")
     ap.add_argument("--max-persp", type=float, default=0.0, help="모서리 흔들기 ±픽셀 (0 = 원근 없음)")
     ap.add_argument("--interp", choices=INTERP, default="nearest", help="보간 방법")

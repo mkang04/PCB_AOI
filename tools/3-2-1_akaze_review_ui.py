@@ -23,7 +23,7 @@ from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QImage, QPixmap, QPainter, QFont, QFontDatabase, QColor
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
     QLabel, QPushButton, QComboBox, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
-    QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox, QStackedWidget)
+    QGraphicsView, QGraphicsScene, QSlider, QTextEdit, QFileDialog, QMessageBox, QStackedWidget, QAbstractSpinBox)
 
 from run_paths import latest_run
 
@@ -162,7 +162,6 @@ class ReviewWindow(QMainWindow):
         self.edit_toggle.setCheckable(True)
         self.edit_toggle.setEnabled(False)
         self.edit_toggle.toggled.connect(self.toggle_editor)
-        top.addWidget(self.edit_toggle)
         self.heading = QLabel()
         self.heading.setStyleSheet("font-weight: bold;")
         top.addWidget(self.heading, 1)
@@ -170,6 +169,8 @@ class ReviewWindow(QMainWindow):
             badge = QLabel(STATUS_NAMES[status])
             badge.setStyleSheet(f"color: {STATUS_COLORS[status]}; background: {STATUS_BACKGROUNDS[status]}; padding: 6px 10px; border: 1px solid {STATUS_BORDERS[status]}; border-radius: 5px;")
             top.addWidget(badge)
+        top.addWidget(self.edit_toggle)
+        self.edit_toggle.setToolTip("검토 모드: F로 수동 정합 진입 · 수동 모드: F로 H 저장")
         split = QSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
@@ -220,6 +221,7 @@ class ReviewWindow(QMainWindow):
         self.editor = manual_alignment.ManualAlignment(ImageView)
         self.editor.saved.connect(self.manual_saved)
         self.stack.addWidget(self.editor)
+        self.stack.currentChanged.connect(lambda index: self.edit_toggle.setText("검토 모드로 돌아가기" if index else "수동 정합 화면"))
         split.addWidget(self.stack)
         right = QWidget()
         right.setObjectName("reviewDetailsPanel")
@@ -254,7 +256,7 @@ class ReviewWindow(QMainWindow):
         save.setObjectName("saveReview")
         save.clicked.connect(lambda: self.save_current())
         rl.addWidget(save)
-        help_label = QLabel("D: 다음 모드 · A: 이전 모드\nS: 다음 이미지 · W: 이전 이미지\nQ: 양호 · E: 불량 · F: 판단 어려움\n판단 단축키는 즉시 저장합니다.\n휠: 확대/축소 · 드래그: 이동\n매칭: 초록=내점, 빨강=외점, 노랑=미판정\n특징점 그림의 초록은 검출 위치입니다.\n선택 변경·종료 시 자동 저장합니다.\n텍스트 입력 중에는 단축키가 작동하지 않습니다.")
+        help_label = QLabel("검토 모드\nD/A: 표시 모드 · S/W: 다음/이전\nQ: 정상 · E: 불량 · F: 수동 정합\n\n수동 정합 모드\nA/D: 좌/우 1px · W/S: 위/아래 1px\nQ/E: 반시계/시계 0.1° · F: H 저장\n검토 복귀: 오른쪽 위 버튼\n\n판단 어려움은 선택 상자에서 지정합니다.\n휠: 확대/축소 · 드래그: 화면 이동\n텍스트·숫자 입력 중 단축키는 중지됩니다.")
         help_label.setWordWrap(True)
         help_label.setStyleSheet("color: #655449; font-size: 10pt;")
         rl.addWidget(help_label)
@@ -310,16 +312,31 @@ class ReviewWindow(QMainWindow):
         # 메모·검색 입력과 대화상자의 키 입력은 그대로 유지한다.
         if (event.type() == QEvent.KeyPress and self.isActiveWindow()
                 and QApplication.activeModalWidget() is None
-                and self.stack.currentIndex() == 0
                 and event.modifiers() == Qt.NoModifier
                 and event.key() in (Qt.Key_D, Qt.Key_A, Qt.Key_S, Qt.Key_W,
                                     Qt.Key_Q, Qt.Key_E, Qt.Key_F)):
             focus = QApplication.focusWidget()
-            if not isinstance(focus, (QLineEdit, QTextEdit)):
-                if not event.isAutoRepeat():
-                    if event.key() in (Qt.Key_Q, Qt.Key_E, Qt.Key_F):
+            if not isinstance(focus, (QLineEdit, QTextEdit, QAbstractSpinBox)):
+                key = event.key()
+                if self.stack.currentIndex() == 1:
+                    if self.current:
+                        if key == Qt.Key_F:
+                            if not event.isAutoRepeat():
+                                self.editor.save()
+                        else:
+                            spin, step = {
+                                Qt.Key_A: (self.editor.spins[0], -1), Qt.Key_D: (self.editor.spins[0], 1),
+                                Qt.Key_W: (self.editor.spins[1], -1), Qt.Key_S: (self.editor.spins[1], 1),
+                                Qt.Key_Q: (self.editor.angle, .1), Qt.Key_E: (self.editor.angle, -.1),
+                            }[key]
+                            spin.setValue(round(spin.value() + step, 1))
+                elif not event.isAutoRepeat():
+                    if key == Qt.Key_F:
                         if self.current:
-                            self.judgment.setCurrentIndex({Qt.Key_Q: 1, Qt.Key_E: 2, Qt.Key_F: 3}[event.key()])
+                            self.edit_toggle.setChecked(True)
+                    elif key in (Qt.Key_Q, Qt.Key_E):
+                        if self.current:
+                            self.judgment.setCurrentIndex({Qt.Key_Q: 1, Qt.Key_E: 2}[key])
                             self.save_current()
                     elif event.key() in (Qt.Key_D, Qt.Key_A):
                         self.cycle_mode(1 if event.key() == Qt.Key_D else -1)
