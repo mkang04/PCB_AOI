@@ -81,7 +81,7 @@ def load_manifest(dataset, verify_files=True):
     dataset = Path(dataset)
     manifest = read_json(dataset / "manifest.json")
     records = manifest["records"]
-    if manifest["class_names"] != CLASS_NAMES or manifest["coordinate_space"] != "warped_xyxy":
+    if manifest["class_names"] != CLASS_NAMES or manifest["coordinate_space"] not in ("warped_xyxy", "aligned_xyxy"):
         raise ValueError("데이터셋 클래스 또는 좌표계가 다릅니다")
     ids = [r["id"] for r in records]
     if len(ids) != len(set(ids)) or any(r["split"] not in ("train", "val", "test") for r in records):
@@ -130,7 +130,7 @@ def hardware():
 
 
 def prediction_bundle(manifest, method, images, provenance):
-    return dict(schema_version=1, method=method, coordinate_space="warped_xyxy", class_names=CLASS_NAMES,
+    return dict(schema_version=1, method=method, coordinate_space=manifest["coordinate_space"], class_names=CLASS_NAMES,
                 dataset_hash=manifest["dataset_hash"], split_hash=manifest["split_hash"],
                 provenance=provenance, images=images)
 

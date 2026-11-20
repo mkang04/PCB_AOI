@@ -4,6 +4,7 @@ import unittest
 import tempfile
 
 from PIL import Image
+import numpy as np
 
 spec = importlib.util.spec_from_file_location("resplit_prepare", Path(__file__).with_name("1_prepare.py"))
 prepare = importlib.util.module_from_spec(spec)
@@ -56,10 +57,22 @@ class SplitTest(unittest.TestCase):
             (originals / "test.txt").write_text('', encoding="utf-8")
             before = {str(p): prepare.file_hash(p) for p in root.rglob('*') if p.is_file()}
             destination, reports = prepare.prepare(source, root / "new", root / "reports", [aligned], originals)
-            result = prepare.load_manifest(destination)
+            result = prepare.load_manifest(destination/'warped_inverse_H')
+            aligned_result = prepare.load_manifest(destination/'aligned_H')
             self.assertEqual(result["counts"], dict(train=14, val=3, test=3))
             self.assertTrue((reports / "group_counts.csv").is_file())
             self.assertEqual(result['records'][0]['truth'][0]['bbox'], [15,17,25,27])
+            self.assertEqual(aligned_result['records'][0]['truth'][0]['bbox'], [10,10,20,20])
+            self.assertEqual(aligned_result['coordinate_space'], 'aligned_xyxy')
+            self.assertEqual(result['split_hash'], aligned_result['split_hash'])
+            from detection_experiment import prediction_bundle
+            self.assertEqual(prediction_bundle(aligned_result,'yolo',[],{})['coordinate_space'], 'aligned_xyxy')
+            self.assertEqual(prepare.file_hash(destination/'warped_inverse_H'/result['records'][0]['image']),
+                             prepare.file_hash(source/'images/0.png'))
+            actual = prepare.cv2.imdecode(np.fromfile(destination/'aligned_H'/aligned_result['records'][0]['image'],dtype=np.uint8),0)
+            expected_image = prepare.cv2.warpPerspective(np.zeros((640,640),np.uint8),
+                                np.array([[1,0,-5],[0,1,-7],[0,0,1]],dtype=float), (640,640),borderValue=255)
+            np.testing.assert_array_equal(actual, expected_image)
             self.assertEqual({r['id']: r['split'] for r in result['records']}, {r['id']: r['split'] for r in rows})
             self.assertEqual(before, {p: prepare.file_hash(Path(p)) for p in before})
             with self.assertRaises(FileExistsError):
@@ -70,7 +83,7 @@ class SplitTest(unittest.TestCase):
             self.assertEqual(loaded['0']['method'], 'manual')
             self.assertEqual(loaded['0']['H'][0,2], -9)
             manual_dataset, _ = prepare.prepare(source, root/'manual_new', root/'reports', [aligned], originals)
-            manual_result = prepare.load_manifest(manual_dataset)
+            manual_result = prepare.load_manifest(manual_dataset/'warped_inverse_H')
             self.assertEqual(manual_result['records'][0]['truth'][0]['bbox'], [19,12,29,22])
             self.assertEqual(manual_result['records'][0]['alignment']['method'], 'manual')
             with self.assertRaisesRegex(ValueError, '동일 ID'):
@@ -79,6 +92,16 @@ class SplitTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '승인'):
                 prepare.prepare(source, root/'blocked', root/'reports', [aligned], originals)
             self.assertFalse((root/'blocked').exists())
+
+    def test_corner_roundtrip_avoids_box_inflation_and_clips_visible_region(self):
+        forward = np.eye(3)
+        forward[:2] = prepare.cv2.getRotationMatrix2D((320,320),30,1)
+        boxes = prepare.label_boxes([100,100,120,120],np.linalg.inv(forward),forward,640,640)
+        np.testing.assert_allclose(boxes[1],[100,100,120,120],atol=3e-5)
+        forward = np.array([[1,0,-5],[0,1,-7],[0,0,1]],dtype=float)
+        boxes = prepare.label_boxes([630,630,640,640],np.linalg.inv(forward),forward,640,640)
+        np.testing.assert_allclose(boxes[0],[635,637,640,640])
+        np.testing.assert_allclose(boxes[1],[630,630,635,633])
 
 
 if __name__ == "__main__":

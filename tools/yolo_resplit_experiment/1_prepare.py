@@ -1,6 +1,7 @@
-"""0-1의 split을 유지하고 승인된 예측 H의 역행렬로 warped 이미지의 YOLO 라벨을 만듭니다."""
+"""0-1의 split을 유지하고 역 H의 warped 라벨과 H의 정합 이미지용 라벨을 별도 저장합니다."""
 
 import argparse
+import copy
 from collections import Counter, defaultdict
 import csv
 import hashlib
@@ -70,6 +71,29 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
+def label_boxes(box, inverse, forward, width, height):
+    """외접 박스를 다시 회전하지 않고, 같은 다각형을 두 좌표계로 옮긴다."""
+    if transform_box(box, inverse, width, height) is None:
+        return None
+    x1, y1, x2, y2 = box
+    points = np.array([[[x1,y1], [x2,y1], [x2,y2], [x1,y2]]], dtype=np.float64)
+    warped = cv2.perspectiveTransform(points, inverse)[0].astype(np.float32)
+    boundary = np.array([[0,0], [width,0], [width,height], [0,height]], dtype=np.float32)
+    area, visible = cv2.intersectConvexConvex(warped, boundary)
+    if area <= 0 or visible is None:
+        return None
+    aligned = cv2.perspectiveTransform(visible.astype(np.float64), forward)
+    boxes = []
+    for polygon in (visible, aligned):
+        points = polygon.reshape(-1, 2)
+        low, high = points.min(axis=0), points.max(axis=0)
+        bbox = np.clip([*low, *high], [0,0,0,0], [width,height,width,height]).tolist()
+        if not np.isfinite(bbox).all() or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            return None
+        boxes.append(bbox)
+    return boxes
+
+
 def prepare(source, destination, reports, alignments, originals=conversion.DEFAULT_SRC):
     source, destination, reports = (Path(p).resolve() for p in (source, destination, reports))
     if destination.exists():
@@ -136,18 +160,19 @@ def prepare(source, destination, reports, alignments, originals=conversion.DEFAU
         matrix /= matrix[2,2]
         conversion.convert_label(label_path)
         source_lines = [line for line in label_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        lines = []
+        lines, aligned_lines = [], []
         for index, line in enumerate(source_lines):
             x1, y1, x2, y2, cls = map(int, re.split(r"[,\s]+", line.strip()))
-            bbox = transform_box([x1, y1, x2, y2], matrix, width, height)
-            if bbox is None:
+            boxes = label_boxes([x1, y1, x2, y2], matrix, prediction['H'], width, height)
+            if boxes is None:
                 dropped.append(dict(id=item["id"], index=index, reason="clipped_zero_area"))
                 continue
-            x1, y1, x2, y2 = bbox
-            lines.append(f"{cls-1} {(x1+x2)/2/width:.10f} {(y1+y2)/2/height:.10f} {(x2-x1)/width:.10f} {(y2-y1)/height:.10f}")
+            for target, bbox in zip((lines, aligned_lines), boxes):
+                x1, y1, x2, y2 = bbox
+                target.append(f"{cls-1} {(x1+x2)/2/width:.10f} {(y1+y2)/2/height:.10f} {(x2-x1)/width:.10f} {(y2-y1)/height:.10f}")
         record = dict(id=item["id"], group=item["group"], split=assignments[item['id']],
                       image=str(image_path.relative_to(source)), width=width, height=height,
-                      H=matrix.tolist(), H_direction='reference_to_warped', yolo_lines=lines,
+                      H=matrix.tolist(), H_direction='reference_to_warped', yolo_lines=lines, aligned_lines=aligned_lines,
                       label_source='estimated_alignment_inverse',
                       alignment=dict(method=prediction['method'], path=str(prediction['path'].resolve()),
                                      sha256=file_hash(prediction['path']), H=prediction['H'].tolist(),
@@ -168,60 +193,80 @@ def prepare(source, destination, reports, alignments, originals=conversion.DEFAU
     with tempfile.TemporaryDirectory(prefix="resplit_", dir=destination.parent) as temporary:
         stage = Path(temporary) / "dataset"
         stage.mkdir()
-        split_rows, duplicates = [], defaultdict(list)
-        group_counts, class_counts = Counter(), Counter()
-        for record in sorted(records, key=lambda r: r["id"]):
-            split = assignments[record["id"]]
-            for kind, key, suffix in (("images", "image", ".png"), ("labels", "label", ".txt")):
-                relative = f"{split}/{kind}/{record['id']}{suffix}"
-                target = stage / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.exists():
-                    raise ValueError(f"출력 파일명이 중복됩니다 {relative}")
-                if key == "image":
-                    shutil.copyfile(source / record[key], target)
+        summaries, class_rows = {}, []
+        group_counts = Counter((r['group'], r['split']) for r in records)
+        counts = Counter(r['split'] for r in records)
+        for variant in ('warped_inverse_H', 'aligned_H'):
+            folder = stage / variant
+            folder.mkdir()
+            variant_records = copy.deepcopy(records)
+            split_rows, duplicates = [], defaultdict(list)
+            class_counts = Counter()
+            for record in variant_records:
+                split = record['split']
+                relative_image = f"{split}/images/{record['id']}.png"
+                relative_label = f"{split}/labels/{record['id']}.txt"
+                image_target, label_target = folder/relative_image, folder/relative_label
+                image_target.parent.mkdir(parents=True, exist_ok=True)
+                label_target.parent.mkdir(parents=True, exist_ok=True)
+                if variant == 'warped_inverse_H':
+                    shutil.copyfile(source/record['image'], image_target)
+                    lines = record['yolo_lines']
                 else:
-                    lines = record.pop("yolo_lines")
-                    target.write_text('\n'.join(lines) + ('\n' if lines else ''), encoding="utf-8")
-                record[key] = relative
-                record[key + "_sha256"] = file_hash(target)
-            record["truth"] = read_yolo(stage / record["label"], record["width"], record["height"])
-            record["split"] = split
-            duplicates[record.pop("pixel_hash")].append(dict(id=record["id"], split=split))
-            group_counts[record["group"], split] += 1
-            class_counts.update((split, b["class_id"]) for b in record["truth"])
-            split_rows.append(dict(id=record["id"], group=record["group"],
-                                   split=split, boxes=len(record["truth"])))
-        records.sort(key=lambda r: r["id"])
-        counts = Counter(r["split"] for r in records)
-        yaml = "train: train/images\nval: val/images\ntest: test/images\nnc: 6\nnames:\n"
-        yaml += ''.join(f"  {i}: {name}\n" for i, name in enumerate(CLASS_NAMES))
-        (stage / "data.yaml").write_text(yaml, encoding="utf-8")
-        for split in SPLITS:
-            (stage / f"{split}_ids.txt").write_text(''.join(r["id"] + '\n' for r in records if r["split"] == split), encoding="utf-8")
-        write_csv(stage / "split_list.csv", split_rows)
-        result = dict(schema_version=1, coordinate_space="warped_xyxy", class_names=CLASS_NAMES,
-                      records=records, counts=dict(counts), dropped_boxes=dropped,
-                      dataset_hash=digest(records), split_hash=digest(sorted(assignments.items())),
-                      data_yaml_sha256=file_hash(stage / "data.yaml"),
-                      source_split_sha256=file_hash(stage / "split_list.csv"),
-                      duplicate_images=[items for items in duplicates.values() if len(items) > 1],
-                      resplit=dict(seed=split_info.get('seed'), ratios=dict(zip(SPLITS, RATIOS)), source=str(source),
-                                   source_split_sha256=file_hash(source/'split_list.csv'),
-                                   originals=str(originals), protocol="preserve 0-1 split; estimated-H labels"))
-        write_json(stage / "manifest.json", result)
-        load_manifest(stage)
-        assert len(records) == len(items)
-        assert all(len({r["split"] for r in items}) == 1 for items in duplicates.values())
+                    image = cv2.imdecode(np.fromfile(source/record['image'], dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+                    if image is None:
+                        raise ValueError(f"이미지를 읽지 못했습니다 {record['image']}")
+                    image = cv2.warpPerspective(image, np.asarray(record['alignment']['H']),
+                                               (record['width'], record['height']), borderValue=255)
+                    conversion_image = cv2.imencode('.png', image)
+                    if not conversion_image[0]:
+                        raise OSError(f"정합 이미지 저장 실패 {image_target}")
+                    conversion_image[1].tofile(str(image_target))
+                    lines = record['aligned_lines']
+                    record.update(H=np.eye(3).tolist(), H_direction='reference_to_aligned',
+                                  label_source='estimated_alignment_roundtrip')
+                label_target.write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
+                record.pop('yolo_lines')
+                record.pop('aligned_lines')
+                record.update(image=relative_image, label=relative_label,
+                    image_sha256=file_hash(image_target), label_sha256=file_hash(label_target),
+                    truth=read_yolo(label_target, record['width'], record['height']))
+                pixel_image = cv2.imdecode(np.fromfile(image_target, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+                record.pop('pixel_hash')
+                pixel_hash = hashlib.sha256(pixel_image.tobytes()).hexdigest()
+                duplicates[pixel_hash].append(dict(id=record['id'], split=split))
+                class_counts.update((split, b['class_id']) for b in record['truth'])
+                split_rows.append(dict(id=record['id'], group=record['group'], split=split, boxes=len(record['truth'])))
+            if any(len({r['split'] for r in duplicate}) > 1 for duplicate in duplicates.values()):
+                raise ValueError(f"정합 후 split 사이 동일 이미지가 있습니다 {variant}")
+            yaml = "train: train/images\nval: val/images\ntest: test/images\nnc: 6\nnames:\n"
+            yaml += ''.join(f"  {i}: {name}\n" for i, name in enumerate(CLASS_NAMES))
+            (folder/'data.yaml').write_text(yaml, encoding='utf-8')
+            for split in SPLITS:
+                (folder/f'{split}_ids.txt').write_text(''.join(r['id']+'\n' for r in variant_records if r['split']==split), encoding='utf-8')
+            write_csv(folder/'split_list.csv', split_rows)
+            result = dict(schema_version=1, coordinate_space='warped_xyxy' if variant=='warped_inverse_H' else 'aligned_xyxy',
+                class_names=CLASS_NAMES, records=variant_records, counts=dict(counts), dropped_boxes=dropped,
+                dataset_hash=digest(variant_records), split_hash=digest(sorted(assignments.items())),
+                data_yaml_sha256=file_hash(folder/'data.yaml'), source_split_sha256=file_hash(folder/'split_list.csv'),
+                duplicate_images=[rs for rs in duplicates.values() if len(rs)>1],
+                resplit=dict(seed=split_info.get('seed'), ratios=dict(zip(SPLITS,RATIOS)), source=str(source),
+                    source_split_sha256=file_hash(source/'split_list.csv'), originals=str(originals),
+                    protocol='preserve 0-1 split; estimated-H labels', variant=variant))
+            write_json(folder/'manifest.json', result)
+            load_manifest(folder)
+            summaries[variant] = dict(dataset=str(destination/variant), counts=dict(counts),
+                dataset_hash=result['dataset_hash'], split_hash=result['split_hash'], **result['resplit'])
+            class_rows.extend(dict(variant=variant, split=s, class_name=name, boxes=class_counts[s,i])
+                              for s in SPLITS for i,name in enumerate(CLASS_NAMES))
+        write_csv(stage/'split_list.csv', splits)
         stage.rename(destination)
     output, started = create_run_directory(reports / "prepare")
     shutil.copyfile(destination / "split_list.csv", output / "split_list.csv")
     groups = sorted({r["group"] for r in records})
     write_csv(output / "group_counts.csv", [dict(group=g, **{s: group_counts[g, s] for s in SPLITS}) for g in groups])
-    write_csv(output / "class_counts.csv", [dict(split=s, class_name=name, boxes=class_counts[s, i])
-                                             for s in SPLITS for i, name in enumerate(CLASS_NAMES)])
-    write_json(output / "summary.json", dict(started_at=started, dataset=str(destination), counts=dict(counts),
-        dataset_hash=result["dataset_hash"], split_hash=result["split_hash"], **result["resplit"]))
+    write_csv(output / "class_counts.csv", class_rows)
+    write_json(output / "summary.json", dict(started_at=started, datasets=summaries, counts=dict(counts)))
     print(f"Dataset: {destination}\nCounts: {dict(counts)}\nReport: {output}")
     print("라벨은 예측 H에서 파생된 값입니다. 독립적인 수작업 정답과 같은 것으로 해석하지 마세요.")
     return destination, output
