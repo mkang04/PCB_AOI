@@ -127,8 +127,9 @@ class MainWindow(QMainWindow):
         self.save_button = QPushButton("저장")
         self.save_button.setIcon(QIcon(str(theme.ASSETS / "save.svg")))
         self.save_button.setToolTip("결과 영상과 JSON을 outputs/dashboard에 저장 (Ctrl+S)")
-        # [검사 시작]과 [중지]는 한 버튼: 검사 중에는 같은 자리에서 [중지]가 된다.
-        self.start_button = QPushButton("검사 시작")
+        # [다시 검사]와 [중지]는 한 버튼: 검사 중에는 같은 자리에서 [중지]가 된다.
+        # 영상을 고르면 자동으로 검출하므로 이 버튼은 저장된 결과를 버리고 같은 영상을 다시 검출한다.
+        self.start_button = QPushButton("다시 검사")
         self.start_button.setObjectName("Primary")
         self.start_button.setMinimumWidth(96)
         self.state_dot = QLabel()
@@ -377,8 +378,8 @@ class MainWindow(QMainWindow):
         self.state_dot.setToolTip(text)
         running = state == "running"
         # 검사 중에는 같은 버튼이 [중지]가 된다.
-        self.start_button.setText("중지" if running else "검사 시작")
-        self.start_button.setAccessibleName("검사 중지" if running else "검사 시작")
+        self.start_button.setText("중지" if running else "다시 검사")
+        self.start_button.setAccessibleName("검사 중지" if running else "다시 검사")
         self.start_button.setProperty("running", running)
         self.start_button.style().unpolish(self.start_button)
         self.start_button.style().polish(self.start_button)
