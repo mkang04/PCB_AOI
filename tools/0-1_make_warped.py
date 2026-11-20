@@ -6,14 +6,17 @@
 - H는 H[2][2] = 1 로 정규화해서 행 순서(3x3 리스트)로 저장한다.
 - 시드는 쌍 ID에서 만든다 (seed = int(id)). 누가 언제 돌려도 같은 결과가 나온다.
 - 템플릿은 건드리지 않는다. 한 쌍에 H는 하나다.
+- 전체 유효 원본에서 그룹별 train/val/test 70/15/15를 고정하고 이미지별 split을 기록한다.
+- spec_version 3: split 메타데이터가 바뀌었으므로 이전 체크섬과 일치하지 않는다.
 - 기본 변형은 회전·이동만 적용한다. 크기·원근 변형은 기본 0이며 옵션으로 켤 수 있다.
-- spec_version 2 기준 데이터의 크기 변형(±5%)을 재현하려면 --max-scale 0.05를 지정한다.
+- 이전 데이터와 같은 크기 변형 범위(±5%)가 필요하면 --max-scale 0.05를 지정한다.
 - 데이터셋 기준: 짝이 안 맞는 44000020, 90100034를 지운 1,499쌍
   (trainval 1,000 + test 499). 목록에 있어도 temp/test/라벨 중 하나라도 없으면 건너뛴다.
 
 출력
   <out>/images/{id}_test_warp.png   틀어진 test 이미지 (PNG, 무손실)
-  <out>/labels/{id}.json            정답 정보 (H, 변형 파라미터, 설정값)
+  <out>/labels/{id}.json            정답 정보 (H, 변형 파라미터, 설정값, split)
+  <out>/split_list.csv, group_counts.csv, split_summary.json, train/val/test/trainval.txt
 
 사용 예
   python tools/0-1_make_warped.py --limit 5
@@ -24,22 +27,25 @@
 
 재현성
   tools/0-1_warped_checksums.sha256 에 기준 결과(1,499쌍, 2,998개 파일)의 SHA-256이 있다.
-  기존 체크섬은 크기 변형 ±5% 기준이다. 재현 시 --max-scale 0.05와 같은 numpy·opencv 버전이 필요하다.
-  크기 변형을 끈 새 데이터는 기존 체크섬과 일치하지 않는다.
+  기존 체크섬은 spec_version 2, 크기 변형 ±5% 기준의 역사적 결과다.
+  새 split 메타데이터와 기본 크기 변형 설정이 다르므로 새 출력의 체크섬은 일치하지 않는다.
 """
 
 import argparse
+from collections import Counter
+import csv
 import hashlib
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
+from group_split import RATIOS, SPLITS, assign_splits
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
 DEFAULT_OUT = PROJECT_ROOT / "dataset" / "warped"
-SPEC_VERSION = 2
+SPEC_VERSION = 3
 CHECKSUM_FILE = Path(__file__).resolve().parent / "0-1_warped_checksums.sha256"
 
 INTERP = {"nearest": cv2.INTER_NEAREST, "linear": cv2.INTER_LINEAR}
@@ -139,6 +145,7 @@ def main():
     ap.add_argument("--list", type=Path, nargs="*",
                     help="처리할 목록 파일(trainval.txt 형식). 없으면 trainval+test 전체")
     ap.add_argument("--limit", type=int, default=0, help="앞에서 N쌍만 처리 (0 = 전부)")
+    ap.add_argument("--split-seed", type=int, default=42, help="그룹별 70/15/15 분할 seed")
     # 배율은 기본 1로 고정하며, 기존 팀 데이터 재현 시 --max-scale 0.05를 지정한다.
     ap.add_argument("--max-angle", type=float, default=5.0, help="회전 범위 ±도")
     ap.add_argument("--max-scale", type=float, default=0.0, help="크기 범위 ±비율 (기본 0 = 변형 없음, 0.05 = ±5%%)")
@@ -154,11 +161,27 @@ def main():
     if args.verify:
         raise SystemExit(0 if verify(args.out) else 1)
 
-    # split 판별용: 원래 목록에 어느 쪽에 있는지로 정한다
+    # 분담 목록·limit과 무관하게 전체 유효 원본에서 같은 split을 계산한다.
     split_of = {}
     for split in ("trainval", "test"):
         for pair, _ in read_list(args.data / f"{split}.txt"):
             split_of[pair] = split
+
+    population = read_list(args.data / "trainval.txt") + read_list(args.data / "test.txt")
+    if len({Path(pair).stem for pair, _ in population}) != len(population):
+        raise ValueError("원본 목록의 이미지 ID가 중복됩니다")
+    population = [(pair, label) for pair, label in population if all((args.data / p).is_file()
+                  for p in (pair.replace('.jpg', '_temp.jpg'), pair.replace('.jpg', '_test.jpg'), label))]
+    records, pixel_groups = [], {}
+    for pair, label in population:
+        image = imread_gray(args.data / pair.replace('.jpg', '_test.jpg'))
+        pixel_hash = hashlib.sha256(str(image.shape).encode() + image.tobytes()).hexdigest()
+        group = pair.split('/')[0]
+        if pixel_hash in pixel_groups and pixel_groups[pixel_hash] != group:
+            raise ValueError("그룹 사이 동일 원본 이미지가 있습니다. 그룹 정보를 확인하세요")
+        pixel_groups[pixel_hash] = group
+        records.append(dict(id=Path(pair).stem, group=group, pixel_hash=pixel_hash))
+    assignments = assign_splits(records, args.split_seed)
 
     if args.list:
         items = [it for p in args.list for it in read_list(p)]
@@ -175,6 +198,13 @@ def main():
         items = [it for it in items if it[0] not in set(missing)]
     if args.limit:
         items = items[: args.limit]
+    if not items or len({Path(pair).stem for pair, _ in items}) != len(items):
+        raise ValueError("처리할 이미지가 없거나 ID가 중복됩니다")
+    population_set = set(population)
+    if not set(items) <= population_set:
+        raise ValueError("지정한 목록이 원본 전체 목록과 다릅니다")
+    if (args.out / 'labels').exists() and any((args.out / 'labels').glob('*.json')):
+        raise FileExistsError(f"기존 이미지·H와 섞이지 않도록 새 출력 폴더를 지정하세요 {args.out}")
 
     img_dir = args.out / "images"
     lab_dir = args.out / "labels"
@@ -200,7 +230,10 @@ def main():
 
         record = {
             "id": pid,
-            "split": split_of.get(pair, "unknown"),
+            "split": assignments[pid],
+            "original_split": split_of[pair],
+            "group": pair.split('/')[0],
+            "split_seed": args.split_seed,
             "src_test": src_test,
             "src_temp": src_temp,
             "src_label": label,
@@ -226,7 +259,25 @@ def main():
             json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[{i}/{len(items)}] {pid} ({record['split']}) angle={params['angle_deg']:+.2f}")
 
-    print(f"완료: {len(items)}쌍 -> {args.out}")
+    rows = [dict(id=Path(pair).stem, group=pair.split('/')[0], split=assignments[Path(pair).stem]) for pair, _ in items]
+    with (args.out / 'split_list.csv').open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.DictWriter(handle, fieldnames=['id', 'group', 'split'])
+        writer.writeheader()
+        writer.writerows(rows)
+    for split in (*SPLITS, 'trainval'):
+        selected = [(pair, label) for pair, label in items if assignments[Path(pair).stem] == split
+                    or (split == 'trainval' and assignments[Path(pair).stem] in ('train', 'val'))]
+        (args.out / f'{split}.txt').write_text(''.join(f'{pair} {label}\n' for pair, label in selected), encoding='utf-8')
+    groups = sorted({row['group'] for row in rows})
+    group_counts = [dict(group=g, **{s: sum(r['group']==g and r['split']==s for r in rows) for s in SPLITS}) for g in groups]
+    with (args.out / 'group_counts.csv').open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.DictWriter(handle, fieldnames=['group', *SPLITS])
+        writer.writeheader()
+        writer.writerows(group_counts)
+    (args.out / 'split_summary.json').write_text(json.dumps(dict(seed=args.split_seed,
+        ratios=dict(zip(SPLITS, RATIOS)), counts=dict(Counter(row['split'] for row in rows)),
+        groups=group_counts), ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f"완료: {len(items)}쌍 -> {args.out} / {dict(Counter(row['split'] for row in rows))}")
 
 
 if __name__ == "__main__":

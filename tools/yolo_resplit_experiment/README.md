@@ -1,14 +1,19 @@
-# YOLO11s 재분할 실험
+# YOLO11s · 생성 시 split 고정, 예측 H로 라벨 생성
 
 프로젝트 루트에서 기존 YOLO용 Python 환경으로 실행합니다.
 
 ```powershell
-python tools/yolo_resplit_experiment/1_prepare.py
+python tools/0-1_make_warped.py --out dataset/warped_rigid_split
 ```
 
-- 이미지·변환 정보 입력: `dataset/warped_persp0/images` 및 `labels/*.json`
+- `0-1`에서 회전·이동 이미지 생성과 그룹별 70/15/15 분할을 함께 수행합니다.
+- split 목록은 `split_list.csv`, 그룹별 장수는 `group_counts.csv`에 저장합니다.
+- 기본 크기·원근 변형은 없으며, 분할 seed는 42입니다.
+- 이미지·변환 정보 입력: `dataset/warped_rigid_split/images` 및 `labels/*.json`
 - 정답 라벨·목록 입력: `dataset/DeepPCB/PCBData` (기본 1,499장)
-- 기존 `DeepPCB-warped-detection`은 사용하지 않습니다. 원본 라벨을 H 행렬로 변환해 YOLO 라벨을 새로 만듭니다.
+- `1_prepare`는 재분할하지 않습니다. `0-1`의 ID와 split을 그대로 유지합니다.
+- 기존 `DeepPCB-warped-detection`과 생성 시 정답 H는 라벨 계산에 사용하지 않습니다.
+- 틀어진 이미지를 그대로 복사하고, 예측 H(`warped_to_reference`)의 역행렬로 원본 정답 박스를 변환합니다.
 - 새 데이터: `dataset/DeepPCB-resplit`
 - 보고서: `outputs/yolo_resplit_experiment/prepare_날짜시간/`
 - 비율: 그룹별 train 70% / val 15% / test 15%, seed 42
@@ -19,9 +24,27 @@ python tools/yolo_resplit_experiment/1_prepare.py
 
 각 그룹이 모든 split에 들어가는 실험이며, 처음 보는 기판 그룹에 대한 평가가 아닙니다.
 원래 test에 있던 이미지도 새 train에 들어갑니다. 기존 공식 split 점수와 직접 비교하지 마세요.
-완전히 동일한 픽셀 이미지는 같은 split에 묶습니다. 현재 입력은 원본 ID당 변형 이미지 하나인 데이터셋입니다.
+`0-1`은 완전히 동일한 원본 픽셀 이미지를 같은 split에 묶습니다. 현재 입력은 원본 ID당 변형 이미지 하나인 데이터셋입니다.
 같은 원본의 다른 변형 이미지를 추가할 경우 원본 ID로 묶는 처리가 별도로 필요합니다.
 새 split은 한 번 생성하고 고정한 채 val에서만 설정을 조정합니다.
+
+정합과 라벨 생성은 다음 순서로 실행합니다. 경로의 실행 날짜·시간은 실제 값으로 바꾸세요.
+
+```powershell
+python tools/3-2_akaze_registration.py --warped dataset/warped_rigid_split --out outputs/akaze_inspection/registration_resplit --local-grid 0
+python tools/3-2-1_akaze_review_ui.py --results outputs/akaze_inspection/registration_resplit_실제실행날짜시간
+python tools/yolo_resplit_experiment/1_prepare.py --source dataset/warped_rigid_split --alignment outputs/akaze_inspection/registration_resplit_실제실행날짜시간
+```
+
+- 수동 보정 `manual_alignment.json`이 있으면 우선 사용하고, 없으면 자동 `diagnosis.json`의 전역 H를 사용합니다.
+- 수동 기록이 있으면 정상 판정만, 없으면 자동 정상만 허용합니다. H 누락·불량·미승인은 중단하며 ID를 조용히 제외하지 않습니다.
+- 여러 split을 따로 정합했다면 `--alignment <trainval실행폴더> <test실행폴더>`로 지정하세요. ID가 중복되는 실행은 차단합니다.
+- `3-0`과 `3-2 --split trainval/test`는 새 warped 폴더의 목록을 우선 사용합니다.
+- `--local-grid 0`은 단일 전역 H만으로 검토하기 위한 설정입니다. 국소 보정 기록이 있어도 라벨에는 전역 H만 사용합니다.
+- 기존 출력 폴더는 덮어쓰지 않습니다. 재실험 시 새 `--out` 또는 `--dataset`을 지정하세요.
+
+**예측 H로 만든 라벨에는 정합 오차가 포함됩니다.** test 점수는 이 라벨과의 일치도이며 독립적인 수작업 정답 기준의 성능이라고 보고하면 안 됩니다.
+원본 라벨이 기준 `_temp`와 같은 좌표계라는 전제가 필요합니다.
 
 이후 기존 학습 코드를 새 경로로 실행할 수 있습니다(학습 코드는 현재 CUDA GPU를 요구합니다).
 
