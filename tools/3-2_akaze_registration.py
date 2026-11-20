@@ -237,7 +237,10 @@ def diagnose_main(args, best):
     args.cycle_check = best["cycle_check"]
     paths = sorted((args.warped / "labels").glob("*.json"))
     if args.split != "all":
-        paths = comparison.trainval_paths(paths, (args.data / f"{args.split}.txt").read_text(encoding="utf-8-sig"))
+        split_list = args.warped / f"{args.split}.txt"
+        if not split_list.exists():
+            split_list = args.data / f"{args.split}.txt"
+        paths = comparison.trainval_paths(paths, split_list.read_text(encoding="utf-8-sig"))
     if args.ids:
         paths = [p for p in paths if p.stem in args.ids]
     if args.limit:

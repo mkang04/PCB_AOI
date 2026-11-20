@@ -186,7 +186,10 @@ def main():
         parser.error("Output folder exists; choose a new --out")
     paths = sorted((args.warped / "labels").glob("*.json"))
     try:
-        paths = trainval_paths(paths, (args.data / "trainval.txt").read_text(encoding="utf-8-sig"))
+        split_list = args.warped / "trainval.txt"
+        if not split_list.exists():
+            split_list = args.data / "trainval.txt"
+        paths = trainval_paths(paths, split_list.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         parser.error(f"조합 비교용 trainval 목록을 읽지 못했습니다: {exc}")
     if args.ids:
