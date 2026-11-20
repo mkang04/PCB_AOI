@@ -13,6 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import cv2
 import numpy as np
 from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtTest import QTest
 
 manual = importlib.import_module("3-2-2_manual_alignment")
 review = importlib.import_module("3-2-1_akaze_review_ui")
@@ -113,6 +114,35 @@ class ManualAlignmentTest(unittest.TestCase):
         np.testing.assert_allclose((matrix @ [320,320,1])[:2], [332,312])
         with self.assertRaises(ValueError):
             manual.rigid_parameters(np.zeros((3,3)),640,640)
+
+    def test_mode_specific_shortcuts_and_text_input(self):
+        self.select('failed')
+        self.window.show()
+        self.window.activateWindow()
+        self.window.view.setFocus()
+        self.app.processEvents()
+        QTest.keyClick(self.window.view, review.Qt.Key_F)
+        self.assertEqual(self.window.stack.currentIndex(), 1)
+        self.assertEqual(self.window.edit_toggle.text(), '검토 모드로 돌아가기')
+        editor = self.window.editor
+        editor.overlay.setFocus()
+        for key in (review.Qt.Key_D, review.Qt.Key_W, review.Qt.Key_Q):
+            QTest.keyClick(editor.overlay, key)
+        self.assertEqual([s.value() for s in editor.spins], [1, -1])
+        self.assertEqual(editor.angle.value(), .1)
+        self.assertEqual(editor.sliders[0].value(), 10)
+        self.assertEqual(editor.dial.value(), 1)
+        self.assertEqual(self.window.judgment.currentData(), '미검토')
+        QTest.keyClick(editor.overlay, review.Qt.Key_F)
+        self.assertTrue(editor.path.is_file())
+        self.assertFalse(editor.dirty)
+        self.assertEqual(self.window.stack.currentIndex(), 1)
+        self.window.search.setFocus()
+        QTest.keyClick(self.window.search, review.Qt.Key_A)
+        self.assertEqual(editor.spins[0].value(), 1)
+        self.window.search.clear()
+        self.window.edit_toggle.setChecked(False)
+        self.assertEqual(self.window.stack.currentIndex(), 0)
 
 
 if __name__ == '__main__':
