@@ -6,9 +6,9 @@
 python tools/0-1_make_warped.py --out dataset/warped_rigid_split
 ```
 
-- `0-1`에서 회전·이동 이미지 생성과 그룹별 70/15/15 분할을 함께 수행합니다.
+- `0-1`에서 회전 이미지 생성과 그룹별 70/15/15 분할을 함께 수행합니다.
 - split 목록은 `split_list.csv`, 그룹별 장수는 `group_counts.csv`에 저장합니다.
-- 기본 크기·원근 변형은 없으며, 분할 seed는 42입니다.
+- 기본 회전은 ±15°이고 이동·크기·원근 변형은 없으며, 분할 seed는 42입니다.
 - 이미지·변환 정보 입력: `dataset/warped_rigid_split/images` 및 `labels/*.json`
 - 정답 라벨·목록 입력: `dataset/DeepPCB/PCBData` (기본 1,499장)
 - `1_prepare`는 재분할하지 않습니다. `0-1`의 ID와 split을 그대로 유지합니다.

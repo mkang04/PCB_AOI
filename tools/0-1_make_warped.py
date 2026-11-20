@@ -8,7 +8,7 @@
 - 템플릿은 건드리지 않는다. 한 쌍에 H는 하나다.
 - 전체 유효 원본에서 그룹별 train/val/test 70/15/15를 고정하고 이미지별 split을 기록한다.
 - spec_version 3: split 메타데이터가 바뀌었으므로 이전 체크섬과 일치하지 않는다.
-- 기본 변형은 회전·이동만 적용한다. 크기·원근 변형은 기본 0이며 옵션으로 켤 수 있다.
+- 기본 변형은 회전만 적용한다. 이동·크기·원근 변형은 기본 0이며 옵션으로 켤 수 있다.
 - 이전 데이터와 같은 크기 변형 범위(±5%)가 필요하면 --max-scale 0.05를 지정한다.
 - 데이터셋 기준: 짝이 안 맞는 44000020, 90100034를 지운 1,499쌍
   (trainval 1,000 + test 499). 목록에 있어도 temp/test/라벨 중 하나라도 없으면 건너뛴다.
@@ -147,9 +147,9 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="앞에서 N쌍만 처리 (0 = 전부)")
     ap.add_argument("--split-seed", type=int, default=42, help="그룹별 70/15/15 분할 seed")
     # 배율은 기본 1로 고정하며, 기존 팀 데이터 재현 시 --max-scale 0.05를 지정한다.
-    ap.add_argument("--max-angle", type=float, default=5.0, help="회전 범위 ±도")
+    ap.add_argument("--max-angle", type=float, default=15.0, help="회전 범위 ±도")
     ap.add_argument("--max-scale", type=float, default=0.0, help="크기 범위 ±비율 (기본 0 = 변형 없음, 0.05 = ±5%%)")
-    ap.add_argument("--max-shift", type=float, default=20.0, help="이동 범위 ±픽셀")
+    ap.add_argument("--max-shift", type=float, default=0.0, help="이동 범위 ±픽셀 (기본 0 = 이동 없음)")
     ap.add_argument("--max-persp", type=float, default=0.0, help="모서리 흔들기 ±픽셀 (0 = 원근 없음)")
     ap.add_argument("--interp", choices=INTERP, default="nearest", help="보간 방법")
     ap.add_argument("--border", type=int, default=255, help="빈 영역 채우는 값 (255 = 기판 흰색)")
