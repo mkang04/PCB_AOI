@@ -13,8 +13,12 @@ python tools/0-1_make_warped.py --out dataset/warped_rigid_split
 - 정답 라벨·목록 입력: `dataset/DeepPCB/PCBData` (기본 1,499장)
 - `1_prepare`는 재분할하지 않습니다. `0-1`의 ID와 split을 그대로 유지합니다.
 - 기존 `DeepPCB-warped-detection`과 생성 시 정답 H는 라벨 계산에 사용하지 않습니다.
-- 틀어진 이미지를 그대로 복사하고, 예측 H(`warped_to_reference`)의 역행렬로 원본 정답 박스를 변환합니다.
-- 새 데이터: `dataset/DeepPCB-resplit`
+- `dataset/DeepPCB-resplit/warped_inverse_H`: 틀어진 이미지와 예측 H의 역행렬로 만든 라벨.
+- `dataset/DeepPCB-resplit/aligned_H`: H로 정합한 이미지와 해당 좌표계의 라벨.
+- 두 폴더에 각각 `data.yaml`, `manifest.json`, `train/val/test` 이미지·라벨을 저장합니다.
+- 박스는 네 모서리를 역 H로 옮긴 뒤 H로 변환합니다. 중간에 외접 사각형을 다시 회전하지 않아 박스가 불필요하게 커지는 것을 방지합니다.
+- 이미지 밖으로 잘린 부분은 라벨에서도 제외하며, 완전히 사라진 박스는 기록 후 두 버전에서 제외합니다.
+- 두 버전은 같은 ID의 split을 유지합니다. 같은 원본을 서로 다른 split으로 넣지 않습니다.
 - 보고서: `outputs/yolo_resplit_experiment/prepare_날짜시간/`
 - 비율: 그룹별 train 70% / val 15% / test 15%, seed 42
 - 그룹마다 정수로 반올림하므로 전체 장수는 근사 비율입니다.
@@ -43,14 +47,14 @@ python tools/yolo_resplit_experiment/1_prepare.py --source dataset/warped_rigid_
 - `--local-grid 0`은 단일 전역 H만으로 검토하기 위한 설정입니다. 국소 보정 기록이 있어도 라벨에는 전역 H만 사용합니다.
 - 기존 출력 폴더는 덮어쓰지 않습니다. 재실험 시 새 `--out` 또는 `--dataset`을 지정하세요.
 
-**예측 H로 만든 라벨에는 정합 오차가 포함됩니다.** test 점수는 이 라벨과의 일치도이며 독립적인 수작업 정답 기준의 성능이라고 보고하면 안 됩니다.
+**예측 H로 만든 라벨에는 정합 오차가 포함됩니다.** H와 역 H를 왕복해도 독립적인 정답이 생기는 것은 아닙니다. test 점수는 이 라벨과의 일치도이며 독립적인 수작업 정답 기준의 성능이라고 보고하면 안 됩니다.
 원본 라벨이 기준 `_temp`와 같은 좌표계라는 전제가 필요합니다.
 
 이후 기존 학습 코드를 새 경로로 실행할 수 있습니다(학습 코드는 현재 CUDA GPU를 요구합니다).
 
 ```powershell
-python tools/6-4_train_yolo.py train --model yolo11s.pt --dataset dataset/DeepPCB-resplit --runs outputs/yolo_resplit_experiment/training --smoke
-python tools/6-4_train_yolo.py train --model yolo11s.pt --dataset dataset/DeepPCB-resplit --runs outputs/yolo_resplit_experiment/training
+python tools/6-4_train_yolo.py train --model yolo11s.pt --dataset dataset/DeepPCB-resplit/warped_inverse_H --runs outputs/yolo_resplit_experiment/training_warped --smoke
+python tools/6-4_train_yolo.py train --model yolo11s.pt --dataset dataset/DeepPCB-resplit/aligned_H --runs outputs/yolo_resplit_experiment/training_aligned --smoke
 ```
 
 기존 best.pt나 resume을 사용하지 않습니다. 별도 하이퍼파라미터 실험은 기준 학습 이후 진행합니다.
