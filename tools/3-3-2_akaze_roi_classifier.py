@@ -128,12 +128,14 @@ def main():
     requested = None
     manifest = None
     if args.train_list:
-        from detection_experiment import file_hash, load_manifest
+        from detection_experiment import load_manifest, rf_registration, transform_box, validate_rf_input
         manifest = load_manifest(args.train_list.parent)
+        if manifest["coordinate_space"] != "warped_xyxy":
+            parser.error("--train-list는 warped 좌표의 공통 데이터셋을 사용하세요")
         requested_ids = args.train_list.read_text(encoding="utf-8-sig").split()
         requested = set(requested_ids)
-        if len(requested) != 850 or len(requested_ids) != 850:
-            parser.error("--train-list에는 중복 없는 train ID 850개가 필요합니다")
+        if not requested or len(requested_ids) != len(requested):
+            parser.error("--train-list에는 중복 없는 train ID가 1개 이상 필요합니다")
         common_train = {r["id"]: r for r in manifest["records"] if r["split"] == "train"}
         if requested != set(common_train):
             parser.error("--train-list와 manifest의 train ID가 다릅니다")
@@ -145,14 +147,26 @@ def main():
             continue
         diagnosis_path = Path(result["diagnosis_path"])
         record = json.loads(diagnosis_path.read_text(encoding="utf-8-sig"))
-        if not extraction.select_split([diagnosis_path], "trainval"):
+        if requested is not None:
+            record = rf_registration(record, result)
+        if requested is None and not extraction.select_split([diagnosis_path], "trainval"):
             continue
-        label = json.loads(Path(record["label_path"]).read_text(encoding="utf-8-sig"))
         if requested is not None:
             expected = common_train[result["id"]]
-            if label["H"] != expected["H"] or file_hash(Path(record["moving_path"])) != expected["image_sha256"]:
-                parser.error(f"공통 train과 RF 입력 이미지가 다릅니다 {result['id']}")
-        labels = read_labels(Path(record["config"]["data"]) / label["src_label"])
+            if result.get("inspection_source") != "aligned":
+                parser.error(f"공통 RF 학습에는 정합 영상이 필요합니다 {result['id']}")
+            try:
+                matrix = validate_rf_input(record, expected)
+            except ValueError as exc:
+                parser.error(str(exc))
+            labels = []
+            for truth in expected["truth"]:
+                bbox = transform_box(truth["bbox"], matrix, expected["width"], expected["height"])
+                if bbox is not None:
+                    labels.append([*bbox, truth["class_id"] + 1])
+        else:
+            label = json.loads(Path(record["label_path"]).read_text(encoding="utf-8-sig"))
+            labels = read_labels(Path(record["config"]["data"]) / label["src_label"])
         template = extraction.read_gray(Path(record["reference_path"]))
         image_path = result.get("inspection_image_path", str(diagnosis_path.parent / "aligned.png"))
         image = extraction.read_gray(Path(image_path))
@@ -184,6 +198,7 @@ def main():
         raise RuntimeError("ROI 분류 모델 학습에 실패했습니다")
     metadata = dict(feature_version=FEATURE_VERSION, classes=CLASS_NAMES,
                     training_split="train" if requested is not None else "trainval",
+                    truth_source="manifest warped boxes -> actual RF registration H" if requested is not None else "original temp labels",
                     requested_training_ids=sorted(requested) if requested is not None else None,
                     training_ids=image_ids, sample_count=len(targets),
                     per_image_sample_counts=sample_counts,

@@ -50,6 +50,31 @@ def transform_box(box, matrix, width, height):
     return result if result[2] > result[0] and result[3] > result[1] else None
 
 
+def rf_registration(diagnosis, detail):
+    """후보 생성 당시 실제 사용한 H를 우선해 이후 수동 편집과 분리한다."""
+    if "registration_H" not in detail:
+        return diagnosis
+    result = dict(diagnosis, H=detail["registration_H"], H_direction=detail["registration_H_direction"])
+    if detail.get("registration_method") == "manual":
+        result["config"] = dict(diagnosis.get("config", {}), local_grid=0)
+    return result
+
+
+def validate_rf_input(diagnosis, record, require_alignment=True):
+    """생성 H 대신 실제 입력 이미지와 RF가 사용한 전역 정합 좌표를 검증한다."""
+    if diagnosis.get("id") != record["id"] or file_hash(Path(diagnosis["moving_path"])) != record["image_sha256"]:
+        raise ValueError(f"RF 입력 이미지가 공통 데이터와 다릅니다 {record['id']}")
+    if not require_alignment:
+        return None
+    matrix = np.asarray(diagnosis.get("H"), dtype=float)
+    config = diagnosis.get("config", {})
+    if (diagnosis.get("H_direction") != "warped_to_reference" or config.get("reference", "temp") != "temp"
+            or config.get("local_grid", 0) != 0 or matrix.shape != (3, 3)
+            or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-12):
+        raise ValueError(f"RF는 temp 기준의 유효한 전역 H와 local_grid=0이 필요합니다 {record['id']}")
+    return matrix
+
+
 def read_yolo(path, width, height):
     boxes = []
     for line in Path(path).read_text(encoding="utf-8-sig").splitlines():

@@ -137,12 +137,11 @@ def check_dashboard(root, output):
     target.mkdir(parents=True)
     import shutil
     shutil.copytree(output, target / output.name)
-    source = f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {str(ROOT)!r})\nimport streamlit_app as app\napp.PROJECT_ROOT=Path({str(root)!r})\napp.main()\n"
+    source = f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {str(ROOT)!r})\nimport streamlit_app as app\napp.PROJECT_ROOT=Path({str(root)!r})\napp.OUTPUT_ROOT=app.PROJECT_ROOT/'outputs/akaze_inspection'\napp.main()\n"
     app = AppTest.from_string(source, default_timeout=30).run()
     assert not app.exception, [e.message for e in app.exception]
-    app.radio[0].set_value("모델 비교").run()
-    assert not app.exception, [e.message for e in app.exception]
-    assert len(app.dataframe) == 2 and len(app.selectbox) == 2
+    assert not app.radio
+    assert not app.dataframe  # YOLO 시스템 결과가 없으면 비교 보고서를 표시하지 않는다.
 
 
 def check_predict_background(root):

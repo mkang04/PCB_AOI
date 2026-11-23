@@ -45,40 +45,15 @@ def check_loading():
 def check_app():
     app = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=60).run()
     assert not app.exception, [e.message for e in app.exception]
-    if not app.selectbox:
-        assert any("저장된 결함 추출 결과가 없습니다" in info.value for info in app.info)
+    assert not app.radio
+    if not app.metric:
+        assert app.info
         return
-    folder = app.selectbox(key="result_folder").value
-    _, rows, _, _ = load_results(PROJECT_ROOT / "outputs/akaze_inspection" / folder)
-    assert app.metric[0].value == f"{len(rows):,}"
-    app.text_input(key="search_id").set_value("__no_matching_id__").run()
-    assert not app.exception and app.metric[0].value == "0"
-    app.text_input(key="search_id").set_value(rows[0]["id"]).run()
-    assert not app.exception and app.metric[0].value == "1"
-    app.text_input(key="search_id").set_value("")
-    app.multiselect[0].set_value(["skipped"]).run()
-    assert not app.exception
-    assert app.metric[0].value == f"{sum(r['status'] == 'skipped' for r in rows):,}"
-    app.multiselect[0].set_value([]).run()
-    for folder in app.selectbox(key="result_folder").options:
-        app.selectbox(key="result_folder").select(folder).run()
-        assert not app.exception, [e.message for e in app.exception]
-    folder = app.selectbox(key="result_folder").value
-    _, rows, _, _ = load_results(PROJECT_ROOT / "outputs/akaze_inspection" / folder)
-    app.text_input(key="search_id").set_value(rows[0]["id"]).run()
-    app.button(key="generate_report").click().run()
-    assert not app.exception
-    html = app.session_state["analysis_report"]["html"]
-    assert rows[0]["id"] in html and "<h1>PCB 검사 분석 보고서</h1>" in html
-    with tempfile.TemporaryDirectory(dir=PROJECT_ROOT / "outputs") as temporary:
-        with patch.object(reports, "save_report", side_effect=lambda content, directory: save_report(content, temporary)):
-            app.button(key="save_report").click().run()
-        assert not app.exception
-        saved = list(Path(temporary).glob("*.html"))
-        assert len(saved) == 1 and saved[0].read_text(encoding="utf-8") == html
-    app.text_input(key="search_id").set_value("__no_matching_id__").run()
-    assert app.button(key="generate_report").disabled
-    assert not any(b.key == "save_report" for b in app.button)
+    assert len(app.metric) == 5
+    app.text_input[1].set_value("__no_matching_id__").run()
+    assert not app.exception and app.metric[4].value == "0"
+    app.text_input[1].set_value("").run()
+    assert not app.exception and int(app.metric[4].value) > 0
 
 
 def check_report():

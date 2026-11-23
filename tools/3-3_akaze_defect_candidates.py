@@ -85,7 +85,23 @@ def approved(record, judgment):
 
 def load_defect_inputs(record, folder):
     template = read_gray(Path(record["reference_path"]))
-    if record.get("white_forced_ok") and record.get("alignment_status") != "ok":
+    manual_path = folder / "manual_alignment.json"
+    if manual_path.is_file():
+        manual = json.loads(manual_path.read_text(encoding="utf-8-sig"))
+        matrix = np.asarray(manual.get("H"), dtype=float)
+        if (manual.get("id") != record["id"] or manual.get("method") != "manual_rigid"
+                or manual.get("H_direction") != "warped_to_reference" or matrix.shape != (3, 3)
+                or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-12):
+            raise ValueError("수동 H의 ID·방향·행렬이 유효하지 않습니다")
+        moving = read_gray(Path(record["moving_path"]))
+        size = (template.shape[1], template.shape[0])
+        aligned = cv2.warpPerspective(moving, matrix, size, borderValue=255)
+        valid = cv2.warpPerspective(np.full_like(moving, 255), matrix, size,
+                                    flags=cv2.INTER_NEAREST, borderValue=0)
+        record.update(H=matrix.tolist(), H_direction="warped_to_reference", registration_method="manual")
+        image_path = folder / "aligned.png"  # 실제 수동 입력은 추출 실행 폴더에 별도 저장한다.
+        source = "aligned"
+    elif record.get("white_forced_ok") and record.get("alignment_status") != "ok":
         label = json.loads(Path(record["label_path"]).read_text(encoding="utf-8-sig"))
         image_path = Path(record["config"]["data"]) / label["src_test"]
         aligned = read_gray(image_path)
@@ -447,7 +463,15 @@ def extract_dataset(args):
                 if record.get("config", {}).get("reference") != "temp":
                     raise ValueError("템플릿(temp) 기준 정합만 지원합니다")
                 template, aligned, valid, image_path, source = load_defect_inputs(record, path.parent)
-                result.update(inspection_image_path=image_path, inspection_source=source)
+                if record.get("registration_method") == "manual":
+                    sample = args.out / result["id"]
+                    sample.mkdir(exist_ok=True)
+                    manual_image = sample / "inspection.png"
+                    write_png(manual_image, aligned)
+                    image_path = str(manual_image.resolve())
+                result.update(inspection_image_path=image_path, inspection_source=source,
+                              registration_H=record.get("H"), registration_H_direction=record.get("H_direction"),
+                              registration_method=record.get("registration_method", "automatic"))
                 started = perf_counter()
                 diff, mask, overlay, candidates = detect_defects(template, aligned, valid, args, classifier)
                 result["processing_ms"] = (perf_counter() - started) * 1000
