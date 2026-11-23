@@ -64,6 +64,8 @@ STATUS = {
 
 # 1.3 글꼴
 FONT_PATH = Path("C:/Windows/Fonts/malgun.ttf")
+# 굵은 글꼴 파일도 등록한다. 없으면 Qt가 획을 늘려 굵게 흉내 내는데, 색 있는 글자·일부 크기에서 굵게 보이지 않는다.
+FONT_BOLD_PATH = Path("C:/Windows/Fonts/malgunbd.ttf")
 FONT_BODY_PT = 10.5
 FONT_TITLE_PT = 11.5
 FONT_CAPTION_PT = 9.5
@@ -82,6 +84,20 @@ WINDOW_OUTLINE = "#C9C9C9"   # 창 외곽 1px 선
 LOG_DRAWER_HEIGHT = 180      # 바텀시트 안 로그 글 영역 높이
 LOG_SHEET_HEADER = 34        # 바텀시트 손잡이·제목 줄 높이
 LOG_SHEET_MS = 220           # 바텀시트 열기·닫기 애니메이션 시간
+SEGMENT_MS = 260             # 보기 전환 흰 칸이 미끄러지는 시간 (OutCubic)
+POPUP_IN_MS = 180            # 드롭다운 목록이 나타나는 시간 (OutCubic, 투명도 + 아래로 미끄러짐)
+POPUP_OUT_MS = 110           # 드롭다운 목록이 사라지는 시간 (InCubic, 투명도)
+POPUP_SLIDE_PX = 8           # 드롭다운 목록이 내려오는 거리
+FOLD_MS = 240                # 접기 구역(모델 정보) 펼치기·접기 시간 (높이 + 투명도)
+SLIDE_MS = 280               # 상단 탭 화면 전환 시간 (OutCubic, 밀기 + 교차 흐림)
+SLIDE_PX = 36                # 탭 전환 때 화면이 밀리는 거리
+SLIDE_OUT_PART = 0.35        # 이전 화면이 빠지는 구간 (전체 시간 대비)
+SLIDE_IN_START = 0.2         # 새 화면이 들어오기 시작하는 지점 (전체 시간 대비)
+ZOOM_MS = 340                # 오류 모음 썸네일 → 검사 보기 확대 전환 시간 (OutCubic)
+ZOOM_WAIT_MS = 1200          # 검사 화면 준비를 기다리는 최대 시간 (넘으면 그대로 전환)
+ZOOM_RADIUS = 8.0            # 확대 시작 시 모서리 반경 (썸네일 카드와 같음)
+ZOOM_SCRIM = "#1C1C1F"       # 확대 전환 때 뒤의 오류 모음을 덮는 막 색 (workbench_bg)
+ZOOM_SCRIM_ALPHA = 0.35      # 막의 최대 불투명도
 PANEL_RATIO, PANEL_MIN, PANEL_MAX = 0.24, 340, 460
 CELL_GAP = 2
 PANEL_PADDING_PX = 20
@@ -101,6 +117,8 @@ def configure_font(app):
         families = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(FONT_PATH)))
         if families:
             font.setFamily(families[0])
+    if FONT_BOLD_PATH.exists():
+        QFontDatabase.addApplicationFont(str(FONT_BOLD_PATH))
     app.setFont(font)
 
 
@@ -131,7 +149,7 @@ QLabel#StateDot {{ border-radius: 4px; }}
 QPushButton {{ background: transparent; border: 2px solid transparent; border-radius: 6px; padding: 4px 8px; color: {TEXT}; }}
 QPushButton:hover {{ background: {IMAGE_BG}; }}
 QPushButton:pressed {{ background: {BORDER}; }}
-QPushButton:focus {{ border-color: {ACCENT_PURPLE}; }}
+QPushButton[keyFocus="true"] {{ border-color: {ACCENT_PURPLE}; }}
 QPushButton:disabled {{ color: #B5B5B5; }}
 QPushButton#Icon {{ padding: 4px; }}
 QPushButton#WinButton, QPushButton#WinClose {{ background: transparent; border: none; border-radius: 4px; padding: 6px 10px; }}
@@ -140,7 +158,7 @@ QPushButton#WinClose:hover {{ background: #E81123; }}
 QPushButton#Primary {{ background: {ACCENT_PURPLE}; color: #FFFFFF; font-weight: bold; padding: 5px 16px;
     border: 2px solid {ACCENT_PURPLE}; }}
 QPushButton#Primary:hover {{ background: {PURPLE_HOVER}; border-color: {PURPLE_HOVER}; }}
-QPushButton#Primary:focus {{ border-color: {TEXT}; }}
+QPushButton#Primary[keyFocus="true"] {{ border-color: {TEXT}; }}
 QPushButton#Primary:disabled {{ background: {IMAGE_BG}; color: {TEXT_SUB}; border-color: {IMAGE_BG}; }}
 QPushButton#Primary[running="true"] {{ background: {SURFACE}; color: {ACCENT_PURPLE}; border-color: {ACCENT_PURPLE}; }}
 QPushButton#Link {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; padding: 1px 4px; }}
@@ -150,13 +168,16 @@ QPushButton#Link:hover {{ color: {ACCENT_PURPLE}; background: transparent; }}
 QFrame#Segmented {{ background: {IMAGE_BG}; border-radius: 8px; }}
 QFrame#Segmented QPushButton {{ color: {TEXT_SUB}; padding: 3px 12px; border-radius: 6px; }}
 QFrame#Segmented QPushButton:hover {{ color: {TEXT}; background: transparent; }}
-QFrame#Segmented QPushButton:checked {{ background: {SURFACE}; color: {TEXT}; font-weight: bold; border-color: {SURFACE}; }}
-QFrame#Segmented QPushButton:focus {{ border-color: {ACCENT_PURPLE}; }}
+QFrame#Segmented QPushButton:checked {{ background: transparent; color: {TEXT}; font-weight: bold; }}
+QFrame#SegmentedThumb {{ background: {SURFACE}; border-radius: 6px; }}
+QFrame#Segmented QPushButton[keyFocus="true"] {{ border-color: {ACCENT_PURPLE}; }}
 
 /* 선택 칸 */
 QComboBox {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 10px; min-height: 20px; }}
 QComboBox:hover {{ border-color: #CFCFCF; }}
 QComboBox:focus, QComboBox:on {{ border-color: {ACCENT_PURPLE}; }}
+QComboBox[invalid="true"] {{ border-color: {STATUS["failed"][0]}; }}
+QComboBox[invalid="true"] QLineEdit {{ color: {STATUS["failed"][0]}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox::down-arrow {{ image: url({asset("chevron-down.svg")}); width: 14px; height: 14px; }}
 QComboBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
@@ -166,7 +187,7 @@ QComboBox QAbstractItemView {{ background: {SURFACE}; border: 1px solid {BORDER}
 /* 체크박스 */
 QCheckBox {{ background: transparent; spacing: 8px; color: {TEXT}; border: 2px solid transparent;
     border-radius: 6px; padding: 2px 4px; }}
-QCheckBox:focus {{ border-color: {ACCENT_PURPLE}; }}
+QCheckBox[keyFocus="true"] {{ border-color: {ACCENT_PURPLE}; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; }}
 QCheckBox::indicator:unchecked {{ background: {SURFACE}; border: 1px solid #BDBDBD; }}
 QCheckBox::indicator:unchecked:hover {{ border-color: {ACCENT_PURPLE}; }}
@@ -200,7 +221,7 @@ QLabel#Info {{ color: {STATUS["info"][0]}; background: {STATUS["info"][1]}; bord
 QToolButton#Fold {{ background: transparent; border: 2px solid transparent; border-radius: 6px; color: {TEXT_SUB};
     font-size: {FONT_SECTION_PT}pt; font-weight: bold; padding: 1px 4px; }}
 QToolButton#Fold:hover {{ color: {ACCENT_PURPLE}; }}
-QToolButton#Fold:focus {{ color: {ACCENT_PURPLE}; border-color: {ACCENT_PURPLE}; }}
+QToolButton#Fold[keyFocus="true"] {{ color: {ACCENT_PURPLE}; border-color: {ACCENT_PURPLE}; }}
 
 /* 표: 테두리·격자 없이 행 간격으로 구분 */
 QTableWidget {{ background: {SURFACE}; border: 2px solid transparent; border-radius: 6px; gridline-color: transparent;
@@ -232,6 +253,19 @@ QListWidget#Gallery::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; 
 QWidget#ComparePage {{ background: {BG}; }}
 QFrame#CompareCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_PX}px; }}
 QLabel#PanelTitle {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; }}
+QFrame#CompareCard[current="true"] {{ border: 1px solid {STATUS["info"][2]}; }}
+QLabel#PanelTitleMuted {{ font-size: {FONT_TITLE_PT}pt; font-weight: bold; color: {TEXT_SUB}; }}
+QFrame#KpiTile {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QLabel#KpiName {{ color: {TEXT_SUB}; font-size: {FONT_CAPTION_PT}pt; background: transparent; }}
+QLabel#KpiValue {{ color: {TEXT}; font-size: 15pt; font-weight: bold; background: transparent; }}
+/* Qt QSS는 font-size만 바꾸는 규칙이 굵기를 기본값으로 되돌리므로 굵기를 다시 적는다. */
+QLabel#KpiValue[accent="true"] {{ color: {ACCENT_PURPLE}; font-size: 18pt; font-weight: bold; }}
+QFrame#KpiTile[accent="true"] {{ background: {ACCENT_SOFT}; border: 1px solid {STATUS["info"][2]}; }}
+QLabel#KpiName[accent="true"] {{ color: {ACCENT_PURPLE}; font-weight: bold; }}
+QLabel#Warn {{ color: {STATUS["review"][0]}; background: {STATUS["review"][1]}; border: none;
+    border-radius: 6px; padding: 8px 10px; font-weight: bold; }}
+QLabel#CompareNote {{ color: {TEXT}; }}
+QLabel#CompareSource {{ color: {TEXT_SUB}; font-size: 8.5pt; }}
 
 /* 상태 줄과 로그 */
 QFrame#StatusBar {{ background: {SURFACE}; border: none; border-top: 1px solid {BORDER}; }}

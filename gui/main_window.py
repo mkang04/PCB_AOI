@@ -8,14 +8,16 @@ import html
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QRect, QSize, QStringListModel, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizeGrip,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QSizeGrip,
                                QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import data, theme
 from .widgets.compare_view import CompareView
+from .widgets import focus_ring
+from .widgets.motion import AnimatedComboBox, SegmentedThumb, ZoomTransition
 from .widgets.error_gallery import ErrorGallery
 from .widgets.image_view import ALL_LEGEND, OVERLAY_LEGEND, RESULT_LEGEND, ImageView, Legend, ZoomState, render_result
 from .widgets.log_panel import LogPanel
@@ -47,9 +49,15 @@ def _relative(path):
     return path.relative_to(data.PROJECT_ROOT).as_posix() if path.is_relative_to(data.PROJECT_ROOT) else str(path)
 
 
+SEARCH_PLACEHOLDER = "영상 ID 검색 (숫자 일부도 가능)"
+SEARCH_ERROR_MS = 2500   # 검색 실패 안내를 검색 칸에 보여주는 시간
+
+
 class MainWindow(QMainWindow):
     def __init__(self, dataset=data.DEFAULT_DATASET, runs=data.DEFAULT_RUNS):
         super().__init__()
+        # 포커스 테두리는 Tab·단축키로 들어온 포커스에만 그린다(창이 열릴 때 첫 버튼에 생기는 자동 포커스 제외).
+        focus_ring.install(QApplication.instance())
         # 윈도우 기본 제목줄을 없애고, 창 이동·최소화·최대화·닫기는 상단 바가 맡는다.
         # 작업 표시줄에는 프로그램 이름이 보이도록 제목은 남겨 둔다.
         self.setWindowTitle("PCB AOI")
@@ -77,25 +85,34 @@ class MainWindow(QMainWindow):
         logo.setFixedSize(16, 16)
         title = QLabel("PCB AOI")
         title.setObjectName("AppTitle")
-        self.filter_combo = QComboBox()
+        self.filter_combo = AnimatedComboBox()
         for name, _ in data.FILTERS:
             self.filter_combo.addItem(name)
         self.filter_combo.setToolTip("영상 목록 필터 (오검출·미검출은 전체 검출이 끝나면 선택 가능)")
         self.filter_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.filter_combo.setMinimumContentsLength(9)
-        self.combo = QComboBox()
+        self.combo = AnimatedComboBox()
         # 좁은 창(1280)에서도 버튼과 겹치지 않도록 글자 수 기준으로 줄어들게 한다.
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo.setMinimumContentsLength(15)
         self.combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.combo.setMaximumWidth(380)
-        # ID를 직접 입력해 찾을 수 있게 한다(입력 중 목록에서 포함 검색).
+        # ID(숫자)를 직접 입력해 찾을 수 있게 한다. 자동 완성은 현재 필터가 아니라 전체 영상(test·val·직접 연 영상)에서
+        # 포함 검색하고, 고르면 필요할 때 필터까지 바꿔 이동한다(find_id).
         self.combo.setEditable(True)
         self.combo.setInsertPolicy(QComboBox.NoInsert)
-        self.combo.completer().setFilterMode(Qt.MatchContains)
-        self.combo.completer().setCompletionMode(QCompleter.PopupCompletion)
-        self.combo.lineEdit().setPlaceholderText("ID 입력 후 Enter")
-        self.combo.setToolTip("영상 선택. ID를 입력하고 Enter로 바로 이동")
+        self.id_model = QStringListModel(self)
+        search = QCompleter(self.id_model, self)
+        search.setFilterMode(Qt.MatchContains)
+        search.setCaseSensitivity(Qt.CaseInsensitive)
+        search.setCompletionMode(QCompleter.PopupCompletion)
+        search.setMaxVisibleItems(12)
+        self.combo.setCompleter(search)
+        search.activated.connect(lambda _text: QTimer.singleShot(0, self.find_id))
+        self.combo.lineEdit().addAction(QIcon(str(theme.ASSETS / "search.svg")), QLineEdit.LeadingPosition)
+        self.combo.lineEdit().setPlaceholderText(SEARCH_PLACEHOLDER)
+        self.combo.setToolTip("영상 검색·선택 (Ctrl+F). ID 숫자 일부를 입력하면 전체 영상에서 후보가 나오고, "
+                              "Enter로 이동합니다. 다른 분할의 영상이면 필터도 함께 바뀝니다")
         self.prev_button, self.next_button, self.open_button = QPushButton(), QPushButton(), QPushButton()
         for button, icon, tip in ((self.prev_button, "chevron-left.svg", "이전 영상 (A)"),
                                   (self.next_button, "chevron-right.svg", "다음 영상 (D)"),
@@ -122,6 +139,8 @@ class MainWindow(QMainWindow):
             views.addButton(button, index)
             seg.addWidget(button)
         self.view_inspect.setChecked(True)
+        # 선택된 쪽의 흰 칸은 버튼 뒤에서 미끄러져 움직인다(버튼 자체는 투명).
+        self.view_thumb = SegmentedThumb(segmented, views)
         self.gt_check = QCheckBox("정답 표시")
         self.gt_check.setToolTip("정답(GT) BBox를 초록 점선으로 표시 (G). 미검출 정답은 항상 표시")
         self.save_button = QPushButton("저장")
@@ -219,6 +238,7 @@ class MainWindow(QMainWindow):
         self.center.addWidget(workbench)
         self.center.addWidget(self.gallery)
         self.center.addWidget(self.compare_view)
+        self.zoom_transition = ZoomTransition(self.center)
 
         self.panel = ResultPanel()
         self.panel.setAttribute(Qt.WA_StyledBackground, True)
@@ -266,6 +286,10 @@ class MainWindow(QMainWindow):
         # 좁은 칸에서도 ID(글자 앞부분)가 보이도록 커서를 맨 앞에 둔다.
         self.combo.currentIndexChanged.connect(lambda *_: self.combo.lineEdit().setCursorPosition(0))
         self.combo.lineEdit().returnPressed.connect(self.find_id)
+        # 검색 실패 표시 중에 다시 입력을 시작하면 표시를 바로 푼다.
+        self.combo.lineEdit().textEdited.connect(
+            lambda *_: self.combo.property("invalid") and (self._set_search_invalid(False),
+                                                           self.combo.lineEdit().setPlaceholderText(SEARCH_PLACEHOLDER)))
         self.prev_button.clicked.connect(lambda: self.step(-1))
         self.next_button.clicked.connect(lambda: self.step(1))
         self.open_button.clicked.connect(self.open_file)
@@ -318,7 +342,7 @@ class MainWindow(QMainWindow):
                      (Qt.Key_0, self.panel.reset_threshold),
                      # 보기 전환 버튼 묶음은 Tab으로 선택된 쪽만 가므로 단축키로도 바꿀 수 있게 한다.
                      ("Ctrl+1", self.view_inspect.click), ("Ctrl+2", self.view_gallery.click),
-                     ("Ctrl+3", self.view_compare.click),
+                     ("Ctrl+3", self.view_compare.click), ("Ctrl+F", self.focus_search),
                      (Qt.Key_Plus, lambda: self.zoom.zoom_center(1.25, aspect())),
                      (Qt.Key_Equal, lambda: self.zoom.zoom_center(1.25, aspect())),
                      (Qt.Key_Minus, lambda: self.zoom.zoom_center(0.8, aspect())),
@@ -330,7 +354,7 @@ class MainWindow(QMainWindow):
             QShortcut(QKeySequence(key), self, activated=slot)
         # 결과 패널 아래쪽 빈 곳에 쓸 수 있는 단축키를 늘 보여준다(위 목록과 같이 고친다).
         self.panel.set_shortcuts([
-            (["A", "D"], "이전·다음 영상"), (["Space"], "다음 의심 결함"),
+            (["Ctrl", "F"], "영상 ID 검색"), (["A", "D"], "이전·다음 영상"), (["Space"], "다음 의심 결함"),
             (["[", "]"], "임계값 내리기·올리기"), (["0"], "임계값 val 선택값으로"),
             (["F5"], "다시 검사"), (["Ctrl", "O"], "영상 파일 열기"), (["Ctrl", "S"], "저장"),
             (["G"], "정답 표시"), (["V"], "temp 겹쳐 보기"), (["Ctrl", "1/2/3"], "검사·오류 모음·모델 비교"),
@@ -434,6 +458,7 @@ class MainWindow(QMainWindow):
             self.manifest, samples = None, []
             self.log.add("오류", f"검출 데이터셋을 읽지 못했습니다: {type(exc).__name__}: {exc}")
         self.samples = samples + files
+        self._update_id_model()
         if not samples:
             self.visible = []
             self.combo.clear()
@@ -573,10 +598,24 @@ class MainWindow(QMainWindow):
         self.update_zoom_caption()
         self.set_state("idle")
 
+    def _update_id_model(self):
+        # 검색 자동 완성 후보: "ID · 분할" (전체 영상)
+        self.id_model.setStringList([f"{s.id} · {data.SPLIT_TEXT.get(s.split, s.split)}" for s in self.samples])
+
+    def focus_search(self):
+        # Ctrl+F: 검색 칸으로 가서 글자를 모두 골라 두어 바로 새 ID를 입력할 수 있게 한다.
+        if self.center.currentIndex() != 0:
+            self.set_view(0)
+        edit = self.combo.lineEdit()
+        edit.setFocus(Qt.ShortcutFocusReason)
+        edit.selectAll()
+
     def find_id(self):
         # 입력한 ID(일부도 가능)로 이동한다. 필터에 없으면 그 영상의 분할 필터로 바꿔서 찾는다.
         text = self.combo.lineEdit().text().strip().split(" ")[0]
         if not text:
+            return
+        if self.state == "running":
             return
         for pool, reset_filter in ((self.visible, False), (self.samples, True)):
             match = next((s for s in pool if s.id == text), None) or next((s for s in pool if text in s.id), None)
@@ -585,10 +624,34 @@ class MainWindow(QMainWindow):
                     self._filter_touched = True
                     self.filter_combo.setCurrentIndex([k for _, k in data.FILTERS].index(match.split))
                 self.combo.setCurrentIndex([s.id for s in self.visible].index(match.id))
-                self.combo.lineEdit().setText(self.combo.currentText())
+                self._set_search_invalid(False)
+                self.combo.lineEdit().setText(self.combo.itemText(self.combo.currentIndex()))
+                self.combo.lineEdit().setCursorPosition(0)
                 return
         self.log.add("로드", f"ID '{text}'를 찾을 수 없습니다")
-        self.combo.lineEdit().setText(self.combo.currentText())
+        # 로그만으로는 놓치기 쉬워 검색 칸 자체에 표시한다. 툴팁은 Enter 키를 떼는 순간 닫혀 쓰지 않는다.
+        # 칸을 비우고 안내 문구를 보여주며(포커스는 그대로라 바로 다시 입력 가능), 테두리를 실패 색으로 바꾼다.
+        edit = self.combo.lineEdit()
+        edit.clear()
+        edit.setPlaceholderText(f"없는 ID: {text}")   # 좁은 칸(1280 창)에서도 잘리지 않게 짧게 쓴다
+        self._set_search_invalid(True)
+        QTimer.singleShot(SEARCH_ERROR_MS, self._reset_search)
+
+    def _set_search_invalid(self, invalid):
+        if bool(self.combo.property("invalid")) != invalid:
+            self.combo.setProperty("invalid", invalid)
+            self.combo.style().unpolish(self.combo)
+            self.combo.style().polish(self.combo)
+
+    def _reset_search(self):
+        # 안내를 지우고, 새로 입력한 글자가 없으면 현재 영상 이름으로 되돌린다.
+        # (입력 가능한 선택 칸의 currentText()는 입력 칸 글자이므로 목록 항목 글자를 쓴다.)
+        self._set_search_invalid(False)
+        edit = self.combo.lineEdit()
+        edit.setPlaceholderText(SEARCH_PLACEHOLDER)
+        if not edit.text() and self.combo.currentIndex() >= 0:
+            edit.setText(self.combo.itemText(self.combo.currentIndex()))
+            edit.setCursorPosition(0)
 
     def _suspects(self):
         # 영상 안의 의심 항목 순서: 오검출·종류 오류 결함, 그다음 미검출 정답
@@ -632,6 +695,7 @@ class MainWindow(QMainWindow):
             return
         sample = data.file_sample(path)
         self.samples = [s for s in self.samples if not (s.split == "file" and s.id == sample.id)] + [sample]
+        self._update_id_model()
         self.cache.pop(sample.id, None)
         self._filter_touched = True
         file_row = [k for _, k in data.FILTERS].index("file")
@@ -726,6 +790,12 @@ class MainWindow(QMainWindow):
         if keys:
             self.panel.select(keys[0])
             self.highlight(keys[0])
+        self._play_zoom()
+
+    def _play_zoom(self):
+        # 배치·다시 그리기가 끝난 다음 검사 화면을 캡처해 확대 전환을 재생한다.
+        if self.zoom_transition.is_holding():
+            QTimer.singleShot(0, lambda: self.zoom_transition.play(self.center.widget(0).grab()))
 
     def on_failed(self, message, detail):
         if self.sender() is not self.worker:
@@ -735,6 +805,7 @@ class MainWindow(QMainWindow):
         for canvas in self._canvases():
             canvas.set_loading(False)
         self.set_state("error")
+        self._play_zoom()
 
     # ---------- 결과 표시 ----------
     def show_result(self, result):
@@ -777,22 +848,37 @@ class MainWindow(QMainWindow):
 
     # ---------- 오류 모아보기 ----------
     def set_view(self, index):
+        previous = self.center.currentIndex()
+        # 탭 전환 애니메이션: 확대 전환이 이미 덮고 있으면(오류 모음 썸네일) 그쪽에 맡긴다.
+        slide = previous != index and not self.zoom_transition.isVisible() and self.isVisible()
+        if slide:
+            self.zoom_transition.hold(self.center.currentWidget().grab(), QRect(), self.center.currentWidget().grab,
+                                      mode="slide", direction=1 if index > previous else -1)
         self.center.setCurrentIndex(index)
         self.views.button(index).setChecked(True)
         if index == 1:
             self.refresh_gallery()
+        if slide:
+            # 새 화면의 배치·내용 채우기가 끝난 다음 캡처해 재생한다.
+            QTimer.singleShot(0, lambda: self.zoom_transition.play(self.center.currentWidget().grab()))
 
     def refresh_gallery(self, *_):
         # 오류 모음을 보고 있을 때만 다시 모은다(임계값을 끄는 동안 매번 649장을 판정하지 않게).
         if self.center.currentIndex() != 1:
             return
         samples = [s for s in self.samples if s.split != "file"]
-        items = collect_errors(samples, self.cache, self.panel.threshold())
-        done = sum(1 for s in samples if s.id in self.cache)
-        status = f"임계값 {self.panel.threshold():.2f}"
-        if not self.indexed:
-            status += f" · 전체 검출 중 {done}/{len(samples)}장 (끝나면 모두 보입니다)"
-        self.gallery.set_items(items, status)
+        # 임계값·검출 결과가 그대로면 다시 모으지 않는다(탭 전환 때마다 450장 판정에 약 60ms가 걸려 전환이 늦어짐).
+        # 다시 검사하면 캐시 항목이 새 dict로 바뀌므로 항목의 id로 바뀜을 안다.
+        signature = (self.panel.threshold(), self.indexed, tuple(map(id, self.cache.values())),
+                     tuple(s.id for s in samples))
+        if signature != getattr(self, "_gallery_signature", None):
+            self._gallery_signature = signature
+            items = collect_errors(samples, self.cache, self.panel.threshold())
+            done = sum(1 for s in samples if s.id in self.cache)
+            status = f"임계값 {self.panel.threshold():.2f}"
+            if not self.indexed:
+                status += f" · 전체 검출 중 {done}/{len(samples)}장 (끝나면 모두 보입니다)"
+            self.gallery.set_items(items, status)
         missing = self.gallery.missing_thumbs()
         if missing and not (self.thumb_worker and self.thumb_worker.isRunning()):
             self.thumb_worker = ThumbWorker(missing)
@@ -811,10 +897,14 @@ class MainWindow(QMainWindow):
         # 오류 모음에서 고른 항목: 검사 보기로 돌아가 그 영상의 해당 결함(또는 미검출 정답)으로 확대한다.
         if self.state == "running":
             return
+        # 확대 전환: 지금의 오류 모음 화면을 덮어 두고, 검사 화면이 준비되면 썸네일 자리에서 커지게 한다.
+        if self.center.currentIndex() == 1 and getattr(self.gallery, "chosen_rect", None) is not None:
+            self.zoom_transition.hold(self.gallery.grab(), self.gallery.chosen_rect, self.center.widget(0).grab)
         self.set_view(0)
         if self.result and self.result["id"] == sample_id:
             self.panel.select(key)
             self.highlight(key)
+            self._play_zoom()
             return
         sample = next((s for s in self.samples if s.id == sample_id), None)
         if sample is None:

@@ -219,14 +219,15 @@ def load_resplit_compare():
     if len(rows) == len(RESPLIT_VARIANTS):
         system = RESPLIT_SYSTEM
         rows.append(dict(system, **_scores(system["tp"], system["fp"], system["fn"]), location_f1=None, mean_ms=None))
-    return dict(title="재분할 (DeepPCB-resplit) · 현재 대시보드 기준", rows=rows, images=images,
-                caption=f"{' · '.join(folders)} · test {images or '-'}장 · IoU {EVAL_IOU} · 클래스 일치 · "
-                        "강조 행: 대시보드가 쓰는 모델 (aligned_H)",
-                note="기판 그룹별 70/15/15 재분할이라 처음 보는 기판이 없다. 공식 분할 표와 점수를 직접 비교하지 않는다 "
-                     "(docs/6-5 1.3절) · 임계값: val 226장에서 F1이 가장 높은 신뢰도(필터 없음) · "
-                     f"두 모델 묶음: 정합 실패 영상만 틀어진 영상 모델로 검사, {RESPLIT_SYSTEM['source']}의 값 · "
-                     "평균 시간: Colab Tesla T4, 파일 읽기 제외",
-                adopted=("aligned_H",))
+    # 카드 구성(widgets/compare_view.py): 제목 · 핵심 수치(kpi_method 행) · 기준 한 줄(meta) · 표 · 경고 · 짧은 설명 · 출처
+    return dict(kind="current", title=f"현재 대시보드 모델 · 재분할 test {images or '-'}장", badge="사용 중",
+                rows=rows, images=images, adopted=("aligned_H",), kpi_method="aligned_H",
+                meta=f"IoU {EVAL_IOU} 이상 · 종류 일치 기준 · 임계값은 val 226장에서 F1이 가장 높은 값 (필터 없음)",
+                warning="아래 공식 분할 표와 점수를 직접 비교하지 마세요. 처음 보는 기판이 없는 분할이라 더 쉬운 시험입니다 "
+                        "(docs/6-5 1.3절).",
+                notes=["두 모델 묶음: 정합에 실패한 영상만 틀어진 영상 모델로 검사한 결과 (docs/6-5 5절 값)",
+                       "평균 시간: Colab Tesla T4, 파일 읽기 제외"],
+                details=" · ".join(folders))
 
 
 def load_compare():
@@ -240,14 +241,16 @@ def load_compare():
             rows = [r for r in csv.DictReader(handle) if r["scope"] == "test_all" and float(r["iou"]) == EVAL_IOU]
         if rows:
             names = " · ".join(METHOD_NAMES.get(r["method"], r["method"]) for r in rows)
-            tables.append(dict(folder=folder, rows=rows, images=rows[0].get("images"),
-                               title=f"공식 분할 · 참고: {names}",
-                               caption=f"{folder.name} · DeepPCB-warped-detection test {rows[0].get('images')}장 · "
-                                       f"IoU {EVAL_IOU} · 클래스 일치 · 처음 보는 기판 포함",
-                               note="공식 분할로 학습한 이전 모델들의 결과(대시보드 모델 아님) · "
-                                    "임계값: val 150장에서 F1이 가장 높은 신뢰도(RF는 없음) · 일치·오검출·미검출: BBox 수 · "
-                                    "평균 시간: 영상 한 장 검출 시간(파일 읽기 제외, 장치는 비교 실행 환경)",
-                               adopted=()))
+            tables.append(dict(kind="reference", folder=folder, rows=rows, images=rows[0].get("images"),
+                               title=f"참고 · 공식 분할 test {rows[0].get('images')}장 · {names}", badge=None,
+                               adopted=(),
+                               kpi_method=None,
+                               meta=f"처음 보는 기판 포함 · IoU {EVAL_IOU} 이상 · 종류 일치 기준 · "
+                                    "임계값은 val 150장에서 F1이 가장 높은 값 (RF는 없음)",
+                               warning=None,
+                               notes=["대시보드 모델이 아닌, 공식 분할로 학습한 이전 모델들의 결과입니다",
+                                      "평균 시간: 비교를 실행한 PC 기준, 파일 읽기 제외"],
+                               details=f"{folder.name} · DeepPCB-warped-detection"))
     return tables
 
 

@@ -5,14 +5,15 @@
 
 from collections import Counter
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem,
                                QVBoxLayout)
 
 from .. import data, theme
 from ..worker import THUMB_SIZE, thumb_key
 from .image_view import to_qimage
+from .motion import AnimatedComboBox
 
 VERDICTS = [("전체 오류", None), ("오검출", "오검출"), ("종류 오류", "종류 오류"), ("미검출", "미검출")]
 SPLITS = [("test", "test"), ("val", "val"), ("test + val", None)]
@@ -57,7 +58,7 @@ class ErrorGallery(QFrame):
         self._blank = _blank_icon()
         title = QLabel("오류 모아보기")
         title.setObjectName("PanelTitle")
-        self.split_combo, self.verdict_combo, self.kind_combo = QComboBox(), QComboBox(), QComboBox()
+        self.split_combo, self.verdict_combo, self.kind_combo = AnimatedComboBox(), AnimatedComboBox(), AnimatedComboBox()
         for combo, options, name in ((self.split_combo, SPLITS, "분할"), (self.verdict_combo, VERDICTS, "판정"),
                                      (self.kind_combo, KINDS, "결함 종류")):
             for text, _ in options:
@@ -144,4 +145,7 @@ class ErrorGallery(QFrame):
 
     def _choose(self, entry):
         sample_id, key = entry.data(Qt.UserRole)
+        # 확대 전환의 시작 영역: 누른 썸네일 칸(오류 모음 좌표)
+        rect = self.grid.visualItemRect(entry)
+        self.chosen_rect = QRect(self.grid.viewport().mapTo(self, rect.topLeft()), rect.size())
         self.item_chosen.emit(sample_id, key)

@@ -12,6 +12,7 @@ import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from . import data, theme  # noqa: E402
@@ -38,6 +39,8 @@ def main():
     args = parser.parse_args()
 
     app = QApplication(sys.argv)
+    # Qt 기본 드롭다운 스크롤 효과는 끄고 widgets/motion.py의 애니메이션만 쓴다.
+    app.setEffectEnabled(Qt.UI_AnimateCombo, False)
     theme.configure_font(app)
     app.setStyleSheet(theme.QSS)
     window = MainWindow()
