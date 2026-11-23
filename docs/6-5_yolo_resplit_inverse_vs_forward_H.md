@@ -216,16 +216,62 @@ aligned_H가 좋은 이유는 수동 보정이 아니라 정합 영상 입력에
 | | 모델 배정 | TP | FP | FN | F1 |
 |---|---|---|---|---|---|
 | val 226장 | aligned 212 + 예비 14 | 1469 | 15 | 67 | 0.973 |
-| **test 224장** | aligned 209 + 예비 15 | 1450 | 20 | 59 | **0.973** |
+| **test 224장** | aligned 209 + 예비 15 | 1450 | 20 | 59 | **0.9735** |
 | (참고) test, warped 모델만 | warped 224 | 1432 | 36 | 77 | 0.962 |
 
-**보고 문장 예시**: 자동 AKAZE 정합에 성공한 영상은 정합 영상으로 학습한 YOLO11s로, 실패한 영상(test 15장, 6.7%)은 틀어진 영상으로 학습한 YOLO11s로 검사했다. 모든 결과를 틀어진 영상 좌표로 옮겨 같은 정답으로 채점한 결과, test 224장에서 F1 0.973(TP 1450, FP 20, FN 59)였다. 임계값은 두 모델 모두 val에서 정했다.
+**보고 문장 예시**: 자동 AKAZE 정합에 성공한 영상은 정합 영상으로 학습한 YOLO11s로, 실패한 영상(test 15장, 6.7%)은 틀어진 영상으로 학습한 YOLO11s로 검사했다. 모든 결과를 틀어진 영상 좌표로 옮겨 같은 정답으로 채점한 결과, test 224장에서 F1 0.9735(TP 1450, FP 20, FN 59)였다. 임계값은 두 모델 모두 val에서 정했다.
 
-이 시스템 점수는 일회성 계산으로 구했다. 재실행용 스크립트는 아직 없다.
+위 시스템 점수는 일회성 계산 결과다. 재실행용 [2_evaluate_system.py](../tools/yolo_resplit_experiment/2_evaluate_system.py)를 추가했다. 저장된 두 모델의 `predictions.json`을 재사용하며 재학습·재추론하지 않는다. 아래 명령은 프로젝트 루트의 PowerShell에서 실행한다.
+
+```powershell
+python tools/yolo_resplit_experiment/2_evaluate_system.py `
+  --dataset-root dataset/DeepPCB-resplit `
+  --warped-predictions outputs/yolo_resplit_experiment/training/warped_inverse_H/predictions_20261123_102623_965336/predictions.json `
+  --aligned-predictions outputs/yolo_resplit_experiment/training/aligned_H/predictions_20261123_113313_591377/predictions.json
+```
+
+- 두 manifest 자체의 해시·좌표계·ID·split 및 예측 파일과 공통 정합 기록을 검증한다. 저장된 예측만 평가하므로 이미지 파일은 다시 읽지 않는다.
+- 라벨 LF/CRLF 차이는 원본을 바꾸지 않고 메모리에서 양쪽 해시를 계산한다. 라벨 줄바꿈만 바꾼 manifest가 학습 dataset_hash와 정확히 일치하고 기존 호환 검증도 통과할 때만 사용한다. 실패하면 `inputs.json`에 로컬/학습 해시를 저장하고 중단한다.
+- 다른 위치에 보관한 학습 당시 manifest는 `--warped-manifest <warped_inverse_H/manifest.json> --aligned-manifest <aligned_H/manifest.json>`으로 지정한다. 정합 실행 폴더를 옮겼다면 `--alignment-root <registration 실행 폴더>`를 지정한다. 새 경로의 diagnosis.json도 원본 SHA256과 같아야 한다.
+- 수동 보정은 무조건 예비 모델로 보낸다. 자동 기록은 `status=ok`이고 유효한 H일 때만 aligned 모델로 보낸다. 자동 정합 기록의 누락·변경은 점수가 조용히 바뀌지 않도록 오류로 중단한다. 따라서 manifest에 기록된 자동 `diagnosis.json`도 해당 경로에 필요하다.
+- aligned 예측의 네 모서리를 H⁻¹로 옮겨 수평 외접 상자로 만들고 영상 경계로 자른다. 비교 기준은 warped 라벨이며 confidence는 두 모델 모두 0.6, 필터 없음으로 고정한다. test로 설정을 다시 선택하지 않는다.
+- `outputs/yolo_resplit_experiment/system_날짜시간/`에 `summary.csv`(val/test, 시스템/warped 단독, IoU 0.3·0.5), `summary.json`(종류별 성능·배정 수·입력 해시), `routed_predictions.json`(모델 배정·변환 상자), `per_image.json`을 저장한다. YOLO 처리 실패도 제외하지 않고 FN으로 집계한다.
+- 정합·추론을 다시 실행하지 않으므로 이 스크립트 실행 시간은 실제 검사 시스템의 처리 시간이 아니다. 기존 모델·GUI·원본 파일은 수정하지 않는다.
+
+2026-11-23 학습 당시 manifest를 받아 실제 예측 파일로 재실행했다. warped는 Downloads의 `manifest (1).json`, aligned는 `manifest.json`이며 학습 dataset_hash와 정확히 일치했다. `--alignment-source manifest` 모드는 해시가 검증된 학습 manifest의 정합 방식과 H를 재사용한다. 원래 diagnosis.json이 다른 PC 경로에 있어도 오프라인으로 당시 시스템 배정을 재현할 수 있으며, 자동 정합 자체의 재실행·독립 검증을 뜻하지 않는다. `diagnosis` 기본 모드는 기존처럼 자동 진단 원본도 검증한다.
+
+```powershell
+python tools/yolo_resplit_experiment/2_evaluate_system.py `
+  --warped-manifest "C:/Users/user/Downloads/manifest (1).json" `
+  --aligned-manifest "C:/Users/user/Downloads/manifest.json" `
+  --alignment-source manifest `
+  --warped-predictions outputs/yolo_resplit_experiment/training/warped_inverse_H/predictions_20261123_102623_965336/predictions.json `
+  --aligned-predictions outputs/yolo_resplit_experiment/training/aligned_H/predictions_20261123_113313_591377/predictions.json
+```
+
+결과: `outputs/yolo_resplit_experiment/system_20261123_122946_851811/`. val은 aligned 212 + 예비 14, TP 1469 / FP 15 / FN 67 / F1 0.972848, test는 aligned 209 + 예비 15, TP 1450 / FP 20 / FN 59 / F1 0.973481로 재현됐다. 기존 test F1 표기 0.974는 반올림 오류였으며 4자리 표기 0.9735로 정정했다.
+
+2026-11-23 로컬 파일 조사: 예측 파일 해시는 warped `d29b1b50…`, aligned `b592f54c…`이나 현재 로컬 manifest는 각각 `7ded6ac4…`, `9866548d…`다. 라벨 1,495개를 모두 LF 또는 CRLF로 계산해도 학습 해시가 재현되지 않았다. 따라서 현재 파일 조합은 단순 줄바꿈 호환만으로 평가할 수 없으며, 학습 당시 manifest와 정합 기록을 확인해야 한다. 해시 검사를 해제하거나 원본 manifest의 해시만 덮어쓰지 않는다.
 
 ---
 
 ## 6. 한계와 다음 단계
+
+### 샘플 이미지 확인
+
+프로젝트 루트에서 다음 명령을 실행하면 최신 완료 시스템 평가의 test 샘플을 단일 HTML로 저장한다.
+
+```powershell
+python tools/yolo_resplit_experiment/3_sample_gallery.py
+```
+
+생성된 `outputs/yolo_resplit_experiment/gallery_날짜시간/gallery.html`을 브라우저에서 연다. 이미지가 HTML 안에 포함되어 서버 없이 파일 하나로 공유할 수 있다. 화면은 ① 틀어진 원본의 정답, ② 정합 영상의 정답·aligned 예측, ③ 틀어진 좌표의 정답·최종 예측 순서다. 초록은 정답, 빨강은 예측이며 confidence도 표시한다. 예비 경로는 ② 대신 예비 사용 안내를 표시한다.
+
+오류가 많은 20장, 예비 모델 전체, short 포함 10장, 정상 검출 5장을 중복 없이 고른다. 보기 필터와 ID 검색이 가능하며 무작위 성능 표본은 아니다. `--split val`로 val을, `--system-run <평가 폴더>`로 특정 실행을 지정할 수 있다. 학습 당시 manifest·aligned 예측 경로는 평가 summary에서 읽는다.
+
+이미지는 학습 manifest의 SHA256과 일치해야 표시한다. 로컬 정합 이미지가 다르면 검증된 틀어진 원본과 학습 H로 메모리에서 재생성하고, 재생성 PNG도 학습 해시와 일치할 때만 표시한다. 원본 데이터·모델·GUI는 변경하지 않는다.
+
+실제 생성 결과: `outputs/yolo_resplit_experiment/gallery_20261123_123922_124600/gallery.html` (test 44개 샘플).
 
 **한계**
 - 처음 보는 기판이 없는 split이다. 공식 split에서 오탐의 주원인이었던 "처음 보는 기판의 정상 구멍"은 시험하지 못했다(이번 pin-hole 오탐 0~2개).
@@ -236,7 +282,7 @@ aligned_H가 좋은 이유는 수동 보정이 아니라 정합 영상 입력에
 **다음 단계**
 1. best 선택 방식 비교: best vs 마지막 epoch, 또는 mAP50 중심 기준. `last.pt` 검출이 필요하다.
 2. 공식 split(처음 보는 기판 포함)에서 정합 영상 모델과 후처리 필터의 효과 확인.
-3. 5절의 시스템 평가를 재실행할 수 있는 스크립트로 정리.
+3. 추가한 5절 재실행 스크립트로 실제 결과를 재현하고 시스템 처리 시간은 별도로 측정.
 
 ---
 
