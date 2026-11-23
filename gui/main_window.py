@@ -112,7 +112,7 @@ class MainWindow(QMainWindow):
         self.view_compare = QPushButton("모델 비교")
         self.view_inspect.setToolTip("검사 결과 4분할 보기 (Ctrl+1)")
         self.view_gallery.setToolTip("모든 영상의 오검출·종류 오류·미검출을 썸네일로 모아 보기 (Ctrl+2)")
-        self.view_compare.setToolTip("6-3 검출기 비교 결과 표 (Ctrl+3)")
+        self.view_compare.setToolTip("재분할 모델 성능과 공식 분할 비교 결과(참고) 표 (Ctrl+3)")
         views = QButtonGroup(self)
         seg = QHBoxLayout(segmented)
         seg.setContentsMargins(3, 3, 3, 3)
@@ -340,18 +340,18 @@ class MainWindow(QMainWindow):
         # _pending_key: 영상을 불러온 뒤 확대할 항목 ("suspect" = 첫 의심 항목, 정수 = 목록 선택 값)
         self.selected_key, self._pending_key, self._filter_touched = None, None, False
 
-        threshold, source = data.gui_threshold()
+        threshold, source = data.gui_threshold(self.dataset)
         self.panel.blockSignals(True)
         self.panel.set_default_threshold(threshold, source.name if source else None)
         self.panel.blockSignals(False)
-        self.compare_view.show_compare(data.load_compare())
+        self.compare_view.show_compare(data.load_compare(), data.load_resplit_compare())
         self.set_state("idle")
         self.load_model_info()
         self.load_dataset(self.dataset)
         if threshold is None:
             self.log.add("오류", f"{_relative(data.COMPARISON_DIR)}에서 YOLO11s 비교 결과를 찾지 못해 임계값 0.50을 씁니다")
         else:
-            self.log.add("로드", f"신뢰도 임계값 {threshold:.2f} (val F1 최대, {source.name})")
+            self.log.add("로드", f"신뢰도 임계값 {threshold:.2f} (val F1 최대, {_relative(source)})")
 
     def resizeEvent(self, event):
         # 오른쪽 패널 폭: 창 폭의 24% (340~460px)
@@ -414,6 +414,10 @@ class MainWindow(QMainWindow):
             rows.append(("val mAP50", f"{metrics['metrics/mAP50(B)']:.3f}"))
         self.panel.set_model_info(rows)
         self.log.add("로드", f"검출 모델 {Path(summary['model']).stem} ({_relative(self.run)})")
+        if not (self.run / summary.get("best_checkpoint", "")).is_file():
+            # Colab에서 학습한 경우 가중치가 이 PC에 없을 수 있다. 미리 검출 결과로만 표시한다.
+            self.log.add("오류", f"가중치 {summary.get('best_checkpoint')}가 없어 다시 검사·직접 연 영상 검사는 "
+                                f"할 수 없습니다 (Drive에서 받아 {_relative(self.run)} 아래에 두세요)")
 
     def load_dataset(self, dataset):
         self.dataset = Path(dataset)
@@ -436,6 +440,16 @@ class MainWindow(QMainWindow):
             self.panel.clear("검출 데이터셋(manifest.json)이 없습니다. 상태 줄의 데이터 폴더를 바꾸세요.")
             self.set_state("error")
             return
+        # 학습 폴더 옆의 미리 검출 결과가 같은 데이터셋·가중치면 캐시로 쓴다(best.pt가 없어도 볼 수 있다).
+        try:
+            saved, saved_path = data.load_predictions(self.run, self.manifest)
+        except (OSError, ValueError, KeyError) as exc:
+            saved, saved_path = {}, None
+            self.log.add("오류", f"미리 검출 결과를 읽지 못했습니다: {type(exc).__name__}: {exc}")
+        ids = {s.id for s in samples}
+        self.cache.update({k: v for k, v in saved.items() if k in ids})
+        if saved_path is not None:
+            self.log.add("로드", f"미리 검출 결과 {sum(k in ids for k in saved)}장 ({_relative(saved_path)})")
         counts = {s: sum(x.split == s for x in samples) for s in ("val", "test")}
         self.log.add("로드", f"데이터셋 {self.dataset.name} · test {counts['test']}장 · val {counts['val']}장")
         self.apply_filter()

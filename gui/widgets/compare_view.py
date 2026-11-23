@@ -1,4 +1,8 @@
-"""모델 비교 보기: 6-3 검출기 비교 결과(summary.csv) 표 (상단 바 [모델 비교]로 4분할 영역과 전환)."""
+"""모델 비교 보기 (상단 바 [모델 비교]로 4분할 영역과 전환).
+
+맨 위는 대시보드 모델이 속한 재분할(resplit) test 표, 그 아래는 공식 분할 6-3 비교 결과(참고) 표다.
+두 분할은 시험 조건이 달라 한 표에 섞지 않는다.
+"""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
@@ -27,9 +31,11 @@ class CompareView(QScrollArea):
             if item.widget():
                 item.widget().deleteLater()
 
-    def show_compare(self, tables):
+    def show_compare(self, tables, resplit=None):
         self._clear()
-        if not tables:
+        if resplit:
+            self.layout_.addWidget(self._card(resplit))
+        if not tables and not resplit:
             card = QLabel("outputs/detector_comparison에 비교 결과(summary.csv)가 없습니다. "
                           "6-3_compare_detectors.py compare를 먼저 실행하세요.")
             card.setObjectName("Caption")
@@ -48,11 +54,9 @@ class CompareView(QScrollArea):
         layout.setContentsMargins(pad, pad, pad, pad)
         layout.setSpacing(8)
         rows = table["rows"]
-        names = " · ".join(data.METHOD_NAMES.get(r["method"], r["method"]) for r in rows)
-        title = QLabel(names)
+        title = QLabel(table["title"])
         title.setObjectName("PanelTitle")
-        caption = QLabel(f"{table['folder'].name} · test {table['images']}장 · IoU {data.EVAL_IOU} · 클래스 일치 · "
-                         "강조 행: 대시보드가 쓰는 모델")
+        caption = QLabel(table["caption"])
         caption.setObjectName("Caption")
         caption.setWordWrap(True)
         grid = QTableWidget(len(rows), len(data.COMPARE_COLUMNS))
@@ -72,7 +76,7 @@ class CompareView(QScrollArea):
         bold = QFont(self.font())
         bold.setBold(True)
         for r, row in enumerate(rows):
-            adopted = row["method"] in data.GUI_METHODS
+            adopted = row["method"] in table["adopted"]
             for c, (key, _, kind) in enumerate(data.COMPARE_COLUMNS):
                 text = data.format_value(row.get(key), kind)
                 item = QTableWidgetItem(text)
@@ -85,8 +89,7 @@ class CompareView(QScrollArea):
         # 표 높이를 행 수에 맞춘다.
         height = header.sizeHint().height() + sum(grid.rowHeight(r) for r in range(len(rows)))
         grid.setFixedHeight(height + 2 * grid.frameWidth() + 4)
-        note = QLabel("임계값: val 150장에서 F1이 가장 높은 신뢰도(RF는 없음) · 일치·오검출·미검출: BBox 수 · "
-                      "평균 시간: 영상 한 장 검출 시간(파일 읽기 제외, 장치는 비교 실행 환경)")
+        note = QLabel(table["note"])
         note.setObjectName("Caption")
         note.setWordWrap(True)
         layout.addWidget(title)

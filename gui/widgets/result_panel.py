@@ -222,7 +222,7 @@ class ResultPanel(QFrame):
         self.default_threshold = value if value is not None else .5
         self.reset_button.setText(f"val 선택값 {self.default_threshold:.2f}" if value is not None
                                   else "기본 0.50 (비교 결과 없음)")
-        self.reset_button.setToolTip(f"6-3 비교 결과({source})에서 val F1이 가장 높은 임계값으로 되돌리기 (0)"
+        self.reset_button.setToolTip(f"val 결과({source})에서 F1이 가장 높은 임계값으로 되돌리기 (0)"
                                      if source else "비교 결과가 없어 0.50을 씁니다")
         self.reset_threshold()
 
