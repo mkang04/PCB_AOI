@@ -4,6 +4,7 @@
 
 python tools/6-4_train_yolo.py train --smoke
 python tools/6-4_train_yolo.py train
+python tools/6-4_train_yolo.py train --stable   # 점수 튐을 줄이는 학습 설정
 python tools/6-4_train_yolo.py predict
 """
 
@@ -20,6 +21,18 @@ from detection_experiment import (CLASS_NAMES, DATASET, ROOT, file_hash, hardwar
 from run_paths import create_run_directory
 
 MINIMUM_SCORE = .05
+
+# --stable: val 점수가 한 epoch만 크게 튀고 그 epoch가 best로 뽑히는 현상을 줄이는 학습 설정.
+# 기본 학습(옵션 없음)은 기존 비교 결과와 같은 조건을 유지한다.
+STABLE_CONFIG = dict(
+    optimizer="AdamW",   # auto면 lr0를 무시하므로 직접 지정한다
+    lr0=0.001,           # auto가 고르던 값(0.002*5/(4+클래스 6개))과 같게 두고 스케줄만 바꾼다
+    cos_lr=True,         # 끝으로 갈수록 학습률을 부드럽게 줄인다
+    patience=40,         # 한 번 튄 epoch 뒤 15 epoch 만에 멈추지 않게 한다
+    close_mosaic=15,     # 마지막 15 epoch는 모자이크 없이 실제 영상으로 마무리한다
+    hsv_h=0.0, hsv_s=0.0,  # 흑백 영상이라 색상·채도 변형은 의미 없다
+    flipud=0.5,          # 위아래 뒤집기 추가 (좌우 뒤집기는 기본 0.5 유지)
+)
 
 
 def gpu_info(torch):
@@ -55,7 +68,10 @@ def train(args):
                       batch=args.batch, seed=42, deterministic=True, patience=15, device=0, workers=2,
                       amp=True, project=str(run.resolve()), name="train", exist_ok=False,
                       save_period=10, plots=True, val=True)
+        if args.stable:
+            config.update(STABLE_CONFIG)
         metadata = dict(started_at=started, model=args.model, resolution=640, epochs=epochs, seed=42,
+                        stable=args.stable,
                         dataset_hash=manifest["dataset_hash"], split_hash=manifest["split_hash"],
                         class_names=CLASS_NAMES, hardware=gpu_info(torch),
                         ultralytics=version("ultralytics"), config=config)
@@ -177,10 +193,14 @@ def main():
     parser.add_argument("--batch", type=int, default=16, help="GPU 메모리 부족 시 8 또는 4로 낮춘다")
     parser.add_argument("--smoke", action="store_true", help="1 epoch 동작 확인. 비교에는 사용하지 않음")
     parser.add_argument("--resume", type=Path, help="중단된 학습의 train/weights/last.pt")
+    parser.add_argument("--stable", action="store_true",
+                        help="점수 튐을 줄이는 학습 설정(STABLE_CONFIG) 사용. 기존 비교 결과와는 조건이 다르다")
     parser.add_argument("--run", type=Path, help="검출에 사용할 학습 폴더. 생략하면 최신 본 학습")
     args = parser.parse_args()
-    if args.command == "predict" and (args.resume or args.smoke):
-        parser.error("--resume과 --smoke는 train에서 사용합니다")
+    if args.command == "predict" and (args.resume or args.smoke or args.stable):
+        parser.error("--resume, --smoke, --stable은 train에서 사용합니다")
+    if args.resume and args.stable:
+        parser.error("재개는 처음 학습한 설정을 그대로 쓰므로 --stable을 함께 쓸 수 없습니다")
     (train if args.command == "train" else predict)(args)
 
 
