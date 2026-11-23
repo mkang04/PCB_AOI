@@ -297,6 +297,11 @@ class IndexWorker(QThread):
 
     def run(self):
         failed = 0
+        if not self.samples:
+            # 모든 영상이 미리 검출 결과로 채워져 있으면 모델을 불러오지 않는다.
+            self.progress.emit(self.total, self.total)
+            self.finished_all.emit(0)
+            return
         try:
             detector = get_detector(self.run_dir, self.manifest)
         except Exception as exc:  # noqa: BLE001 - 모델이 없으면 집계도 하지 않는다

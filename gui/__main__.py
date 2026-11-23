@@ -13,9 +13,9 @@ from .main_window import MainWindow
 def main():
     parser = argparse.ArgumentParser(description="PCB AOI 검사 대시보드 (YOLO11s)")
     parser.add_argument("--dataset", type=Path, default=data.DEFAULT_DATASET,
-                        help="manifest.json이 있는 검출 데이터셋 (기본: dataset/DeepPCB-warped-detection)")
+                        help="manifest.json이 있는 검출 데이터셋 (기본: dataset/DeepPCB-resplit/aligned_H)")
     parser.add_argument("--runs", type=Path, default=data.DEFAULT_RUNS,
-                        help="6-4 학습 폴더(yolo_날짜시간)가 있는 곳. 가장 최근 완료된 학습을 쓴다 (기본: outputs/yolo)")
+                        help="6-4 학습 폴더(yolo_날짜시간)가 있는 곳. 가장 최근 완료된 학습을 쓴다 (기본: outputs/yolo_resplit_experiment/training/aligned_H)")
     args = parser.parse_args()
     app = QApplication(sys.argv)
     theme.configure_font(app)

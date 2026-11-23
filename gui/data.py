@@ -1,6 +1,8 @@
 """대시보드 데이터 위치와 기록 읽기 (경로·JSON·CSV만 다루고 영상 처리·검출은 하지 않는다).
 
-검출 데이터셋(4-0이 만든 DeepPCB-warped-detection), YOLO 학습 결과(6-4), 검출기 비교 결과(6-3)를 읽는다.
+기본 데이터는 정방향 H 재분할 데이터셋(dataset/DeepPCB-resplit/aligned_H: AKAZE H로 정자세로 되돌린 정합 영상)과
+그 데이터로 학습한 YOLO11s(outputs/yolo_resplit_experiment/training/aligned_H)다 (docs/6-5).
+검출기 비교 결과(6-3)는 옛 분할(DeepPCB-warped-detection) 기준 참고 자료로 읽는다.
 """
 
 import csv
@@ -14,8 +16,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "tools"))
 import detection_experiment  # noqa: E402
 
-DEFAULT_DATASET = detection_experiment.DATASET          # dataset/DeepPCB-warped-detection
-DEFAULT_RUNS = PROJECT_ROOT / "outputs" / "yolo"        # 6-4 YOLO11s 학습 폴더(yolo_날짜시간)
+DEFAULT_DATASET = PROJECT_ROOT / "dataset" / "DeepPCB-resplit" / "aligned_H"   # 정합 영상·정합 좌표 정답
+DEFAULT_RUNS = PROJECT_ROOT / "outputs" / "yolo_resplit_experiment" / "training" / "aligned_H"  # 학습 폴더(yolo_날짜시간)
+FILTER_DIR = PROJECT_ROOT / "outputs" / "diff_filter_experiment"   # val 임계값 선택 결과(filter_날짜시간)
 COMPARISON_DIR = PROJECT_ROOT / "outputs" / "detector_comparison"
 TEMPLATE_ROOT = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
 OUTPUT_DIR = PROJECT_ROOT / "outputs" / "dashboard"
@@ -31,9 +34,15 @@ KIND_KO = {"open": "단선", "short": "합선", "mousebite": "마우스바이트
            "spur": "돌기", "copper": "잔동", "pin-hole": "핀홀"}
 
 # 비교 결과의 방법 이름 → 표시 이름 (method "yolo"는 버전 구분 전 비교의 YOLO11s)
-METHOD_NAMES = {"rf": "RF (AKAZE)", "rfdetr": "RF-DETR", "yolo": "YOLO11s", "yolo11s": "YOLO11s",
+METHOD_NAMES = {"aligned_H": "YOLO11s · 정합 영상", "warped_inverse_H": "YOLO11s · 틀어진 영상",
+                "system": "두 모델 묶음", "rf": "RF (AKAZE)", "rfdetr": "RF-DETR", "yolo": "YOLO11s", "yolo11s": "YOLO11s",
                 "yolov8s": "YOLOv8s", "yolo26s": "YOLO26s"}
-GUI_METHODS = ("yolo11s", "yolo")   # 대시보드가 쓰는 모델의 비교 결과 이름
+GUI_METHODS = ("yolo11s", "yolo")   # 6-3 비교 결과에서 YOLO11s 행 이름 (옛 분할 임계값 대체용)
+RESPLIT_VARIANTS = ("aligned_H", "warped_inverse_H")
+# docs/6-5 5절: 정합 성공 영상은 aligned_H 모델, 실패 영상(test 15장)은 warped_inverse_H 모델로 검사해
+# 틀어진 좌표 정답으로 채점한 test 224장 결과. 일회성 계산이라 결과 파일이 없어 문서 값을 옮겨 적는다.
+RESPLIT_SYSTEM = dict(method="system", threshold=.6, tp=1450, fp=20, fn=59,
+                      source="docs/6-5_yolo_resplit_inverse_vs_forward_H.md 5절")
 
 # 모델 비교 표에 보여줄 열: (summary.csv 열, 표 제목, 형식)
 COMPARE_COLUMNS = [
@@ -105,17 +114,119 @@ def _comparisons():
     return [folder for _, folder in sorted(found)]
 
 
-def gui_threshold():
-    """대시보드 모델(YOLO11s)의 val 선택 임계값. 반환: (임계값, 비교 폴더) 또는 (None, None).
+def dataset_hash(dataset):
+    try:
+        return read_json(Path(dataset) / "manifest.json").get("dataset_hash")
+    except (OSError, ValueError):
+        return None
 
-    가장 최근 비교 결과 중 YOLO11s가 들어 있는 것을 쓴다(6-3이 val F1 최대로 고른 값).
+
+def gui_threshold(dataset=DEFAULT_DATASET):
+    """대시보드 모델(YOLO11s)의 val 선택 임계값. 반환: (임계값, 결과 폴더) 또는 (None, None).
+
+    1) 같은 데이터셋(dataset_hash 일치)의 가장 최근 diff_filter 결과에서 필터 없이 val F1이 가장 높은
+       신뢰도(baseline.confidence)를 쓴다.
+    2) 없으면 6-3 비교 결과 중 YOLO11s가 들어 있는 가장 최근 것을 쓴다(옛 분할 기준).
     """
+    wanted = dataset_hash(dataset)
+    for path in sorted(FILTER_DIR.glob("filter_*/summary.json"), reverse=True):
+        try:
+            summary = read_json(path)
+        except (OSError, ValueError):
+            continue
+        confidence = (summary.get("baseline") or {}).get("confidence")
+        if wanted and summary.get("dataset_hash") == wanted and confidence is not None:
+            return float(confidence), path.parent
     for folder in reversed(_comparisons()):
         methods = read_json(folder / "comparison.json").get("methods", {})
         for name in GUI_METHODS:
             if methods.get(name, {}).get("threshold") is not None:
                 return float(methods[name]["threshold"]), folder
     return None, None
+
+
+def load_predictions(run, manifest):
+    """학습 폴더 옆에 저장된 미리 검출 결과(predictions_날짜시간/predictions.json)를 검사 캐시로 읽는다.
+
+    데이터셋 해시와 가중치 해시가 모두 같은 가장 최근 결과만 쓴다. best.pt가 없는 PC(Colab 학습)에서도
+    데이터셋 영상은 이 결과로 바로 볼 수 있다. 반환: (영상 ID → dict(detections, time_ms, device), 파일) 또는 ({}, None).
+    """
+    if run is None or manifest is None:
+        return {}, None
+    best = read_json(Path(run) / "summary.json").get("best_sha256")
+    for path in sorted(Path(run).parent.glob("predictions_*/predictions.json"), reverse=True):
+        try:
+            saved = read_json(path)
+        except (OSError, ValueError):
+            continue
+        provenance = saved.get("provenance") or {}
+        if saved.get("dataset_hash") != manifest.get("dataset_hash") or provenance.get("weights_sha256") != best:
+            continue
+        hardware = provenance.get("hardware") or {}
+        device = f"{hardware.get('gpu') or hardware.get('device') or '-'} (미리 검출)"
+        cache = {}
+        for item in saved.get("images", []):
+            if item.get("status") != "ok":
+                continue
+            detections = [dict(bbox=list(p["bbox"]), class_id=int(p["class_id"]), score=float(p["score"]),
+                               class_name=CLASS_NAMES[int(p["class_id"])]) for p in item.get("predictions", [])]
+            cache[item["id"]] = dict(detections=detections, time_ms=float(item.get("time_ms") or 0), device=device)
+        return cache, path
+    return {}, None
+
+
+def _scores(tp, fp, fn):
+    precision = tp / (tp + fp) if tp + fp else 0.
+    recall = tp / (tp + fn) if tp + fn else 0.
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.
+    return dict(precision=precision, recall=recall, f1=f1)
+
+
+def load_resplit_compare():
+    """재분할(DeepPCB-resplit) test 표: 데이터셋마다 가장 최근 diff_filter 결과의 필터 전 test 성능.
+
+    임계값은 val F1 최대(baseline), 평균 시간은 미리 검출 결과(predictions.json)의 test 평균이다.
+    두 데이터셋이 다 있으면 docs/6-5 5절의 두 모델 묶음 결과를 덧붙인다. 반환: 표 dict 또는 None.
+    """
+    found = {}
+    for path in sorted(FILTER_DIR.glob("filter_*/summary.json")):
+        try:
+            summary = read_json(path)
+            variant = Path(summary["dataset"]).name
+            classification = summary["before"]["test"]["classification"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if variant in RESPLIT_VARIANTS:
+            found[variant] = (path.parent, summary, classification)
+    rows, images, folders = [], None, []
+    for variant in RESPLIT_VARIANTS:
+        if variant not in found:
+            continue
+        folder, summary, c = found[variant]
+        folders.append(folder.name)
+        times = []
+        try:
+            saved = read_json(summary["predictions"])
+            times = [i["time_ms"] for i in saved["images"] if i.get("split") == "test" and i.get("time_ms")]
+            images = len([i for i in saved["images"] if i.get("split") == "test"])
+        except (OSError, ValueError, KeyError):
+            pass
+        rows.append(dict(method=variant, threshold=summary["baseline"]["confidence"], f1=c["f1"],
+                         precision=c["precision"], recall=c["recall"], tp=c["tp"], fp=c["fp"], fn=c["fn"],
+                         location_f1=None, mean_ms=sum(times) / len(times) if times else None))
+    if not rows:
+        return None
+    if len(rows) == len(RESPLIT_VARIANTS):
+        system = RESPLIT_SYSTEM
+        rows.append(dict(system, **_scores(system["tp"], system["fp"], system["fn"]), location_f1=None, mean_ms=None))
+    return dict(title="재분할 (DeepPCB-resplit) · 현재 대시보드 기준", rows=rows, images=images,
+                caption=f"{' · '.join(folders)} · test {images or '-'}장 · IoU {EVAL_IOU} · 클래스 일치 · "
+                        "강조 행: 대시보드가 쓰는 모델 (aligned_H)",
+                note="기판 그룹별 70/15/15 재분할이라 처음 보는 기판이 없다. 공식 분할 표와 점수를 직접 비교하지 않는다 "
+                     "(docs/6-5 1.3절) · 임계값: val 226장에서 F1이 가장 높은 신뢰도(필터 없음) · "
+                     f"두 모델 묶음: 정합 실패 영상만 틀어진 영상 모델로 검사, {RESPLIT_SYSTEM['source']}의 값 · "
+                     "평균 시간: Colab Tesla T4, 파일 읽기 제외",
+                adopted=("aligned_H",))
 
 
 def load_compare():
@@ -128,7 +239,15 @@ def load_compare():
         with path.open(encoding="utf-8-sig", newline="") as handle:
             rows = [r for r in csv.DictReader(handle) if r["scope"] == "test_all" and float(r["iou"]) == EVAL_IOU]
         if rows:
-            tables.append(dict(folder=folder, rows=rows, images=rows[0].get("images")))
+            names = " · ".join(METHOD_NAMES.get(r["method"], r["method"]) for r in rows)
+            tables.append(dict(folder=folder, rows=rows, images=rows[0].get("images"),
+                               title=f"공식 분할 · 참고: {names}",
+                               caption=f"{folder.name} · DeepPCB-warped-detection test {rows[0].get('images')}장 · "
+                                       f"IoU {EVAL_IOU} · 클래스 일치 · 처음 보는 기판 포함",
+                               note="공식 분할로 학습한 이전 모델들의 결과(대시보드 모델 아님) · "
+                                    "임계값: val 150장에서 F1이 가장 높은 신뢰도(RF는 없음) · 일치·오검출·미검출: BBox 수 · "
+                                    "평균 시간: 영상 한 장 검출 시간(파일 읽기 제외, 장치는 비교 실행 환경)",
+                               adopted=()))
     return tables
 
 
