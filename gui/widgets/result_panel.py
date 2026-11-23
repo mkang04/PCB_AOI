@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayo
                                QVBoxLayout, QWidget)
 
 from .. import data, theme
+from .motion import Collapsible
 
 COLUMNS = ["번호", "종류", "신뢰도", "판정", "위치\n(x1,y1,x2,y2)"]
 VERDICT_STATE = {"일치": "ok", "종류 오류": "review", "오검출": "failed", "미검출": "failed"}
@@ -160,6 +161,7 @@ class ResultPanel(QFrame):
         self.options.setHorizontalSpacing(12)
         self.options.setVerticalSpacing(2)
         self.options_box.hide()
+        self.options_motion = Collapsible(self.options_box)
 
         layout = QVBoxLayout(self)
         pad = theme.PANEL_PADDING_PX
@@ -197,6 +199,9 @@ class ResultPanel(QFrame):
         box.addWidget(title)
         box.addLayout(self.shortcuts)
         layout.addWidget(self.shortcut_box)
+        # 모델 정보와 단축키 안내는 아래쪽 자리를 번갈아 쓴다(둘 다 펼치면 결함 목록이 반 줄까지 줄어든다).
+        self.shortcut_motion = Collapsible(self.shortcut_box)
+        self.shortcut_motion.opened = True
         layout.addWidget(self.fold)
         layout.addWidget(self.options_box)
 
@@ -204,7 +209,7 @@ class ResultPanel(QFrame):
         super().resizeEvent(event)
         # 위치는 패널이 좁을 때 툴팁으로 보여준다.
         self.table.setColumnHidden(4, self.width() < NARROW_WIDTH)
-        self.shortcut_box.setVisible(self.height() >= SHORTCUT_MIN_HEIGHT)
+        self._sync_shortcuts(animate=False)
 
     def eventFilter(self, obj, event):
         if obj is self.table and event.type() in (QEvent.FocusIn, QEvent.FocusOut):
@@ -281,7 +286,22 @@ class ResultPanel(QFrame):
 
     def _toggle_options(self, opened):
         self.fold.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
-        self.options_box.setVisible(opened)
+        self.options_motion.set_open(opened)
+        # 단축키 안내는 같은 시간 동안 반대로 접히거나 펼쳐져 결함 목록 높이가 거의 그대로 유지된다.
+        self._sync_shortcuts(animate=True)
+
+    def _sync_shortcuts(self, animate):
+        """단축키 안내 표시: 패널이 충분히 높고(SHORTCUT_MIN_HEIGHT) 모델 정보가 접혀 있을 때만 보인다."""
+        wanted = self.height() >= SHORTCUT_MIN_HEIGHT and not self.fold.isChecked()
+        if animate:
+            if wanted != self.shortcut_motion.opened:
+                self.shortcut_motion.set_open(wanted)
+            return
+        if self.shortcut_motion.running():
+            return
+        self.shortcut_motion.opened = wanted
+        self.shortcut_box.setMaximumHeight(16777215)
+        self.shortcut_box.setVisible(wanted)
 
     # ---------- 결과 ----------
     def show_notice(self, text):

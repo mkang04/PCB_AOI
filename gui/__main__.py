@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication
 
 from . import data, theme
@@ -18,6 +19,8 @@ def main():
                         help="6-4 학습 폴더(yolo_날짜시간)가 있는 곳. 가장 최근 완료된 학습을 쓴다 (기본: outputs/yolo_resplit_experiment/training/aligned_H)")
     args = parser.parse_args()
     app = QApplication(sys.argv)
+    # Qt 기본 드롭다운 스크롤 효과는 끄고 widgets/motion.py의 애니메이션만 쓴다.
+    app.setEffectEnabled(Qt.UI_AnimateCombo, False)
     theme.configure_font(app)
     app.setStyleSheet(theme.QSS)
     window = MainWindow(args.dataset, args.runs)
