@@ -15,10 +15,11 @@ import subprocess
 import sys
 
 from PIL import Image
+import numpy as np
 
 from detection_experiment import (CLASS_NAMES, DATASET, ROOT, file_hash, hardware, load_manifest,
     prediction_bundle, read_json, save_predictions, transform_box, validate_predictions,
-    verify_compatible_manifest, write_json)
+    verify_compatible_manifest, validate_rf_input, rf_registration, write_json)
 from run_paths import create_run_directory, latest_run
 
 evaluation = importlib.import_module("3-3_akaze_defect_candidates")
@@ -63,10 +64,12 @@ def choose_threshold(bundle, records):
 
 
 def rf_bundle(manifest, sources, model):
+    if manifest["coordinate_space"] != "warped_xyxy":
+        raise ValueError("RF 공통 평가는 warped 좌표의 정답이 필요합니다")
     metadata = read_json(model.with_suffix(".json"))
     train_ids = {r["id"] for r in manifest["records"] if r["split"] == "train"}
     if metadata["training_split"] != "train" or set(metadata["requested_training_ids"]) != train_ids:
-        raise ValueError("RF 모델을 공통 train 850장으로 다시 학습하세요")
+        raise ValueError("RF 모델을 manifest와 같은 train ID로 다시 학습하세요")
     if not set(metadata["training_ids"]) <= train_ids:
         raise ValueError("RF 학습 ID에 val/test가 포함됐습니다")
     if metadata["dataset_hash"] != manifest["dataset_hash"] or metadata["split_hash"] != manifest["split_hash"]:
@@ -88,13 +91,12 @@ def rf_bundle(manifest, sources, model):
         if entry:
             row, source = entry
             diagnosis = read_json(Path(row["diagnosis_path"]))
-            warp_metadata = read_json(Path(diagnosis["label_path"]))
-            if warp_metadata["H"] != record["H"] or file_hash(Path(diagnosis["moving_path"])) != record["image_sha256"]:
-                raise ValueError(f"RF 정합 입력이 공통 warped 데이터와 다릅니다 {record['id']}")
+            validate_rf_input(diagnosis, record, require_alignment=False)
             config = diagnosis.get("config", {})
             diagnoses[config.get("run_id", str(Path(row["diagnosis_path"]).parent.parent.parent))] = config
             if row["status"] == "processed":
                 detail = read_json(source / record["id"] / "candidates.json")
+                diagnosis = rf_registration(diagnosis, detail)
                 path = Path(detail["classification_model"])
                 if file_hash(path) != file_hash(model) or detail.get("classification_model_sha256") != file_hash(model):
                     raise ValueError("RF 결과와 재학습 모델이 다릅니다")
@@ -102,9 +104,10 @@ def rf_bundle(manifest, sources, model):
                 if detail.get("inspection_source") != "aligned":
                     result["error"] = "원본 test 우회 입력 사용. 공통 warped 입력 평가에서 실패로 집계"
                 else:
+                    inverse = np.linalg.inv(validate_rf_input(diagnosis, record))
                     boxes = []
                     for candidate in detail["candidates"]:
-                        bbox = transform_box(candidate["bbox"], record["H"], record["width"], record["height"])
+                        bbox = transform_box(candidate["bbox"], inverse, record["width"], record["height"])
                         if bbox is not None:
                             boxes.append(dict(bbox=bbox, class_id=candidate["class_id"]-1, score=None))
                     result.update(status="ok", predictions=boxes, error=None)
@@ -115,7 +118,7 @@ def rf_bundle(manifest, sources, model):
         images.append(result)
     return prediction_bundle(manifest, "rf", images, dict(model_metadata=metadata, model_sha256=file_hash(model),
         registration_configs=diagnoses, hardware=hardware(),
-        coordinate_conversion="template prediction bbox corners -> known test_to_warped H, evaluation only"))
+        coordinate_conversion="RF aligned prediction bbox corners -> inverse of actual registration H -> warped"))
 
 
 def run_rf(args):
