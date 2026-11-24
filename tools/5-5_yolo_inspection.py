@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from tools.inspection_qa.streamlit_panel import show as show_question_panel
 
 spec = importlib.util.spec_from_file_location("yolo_gallery", Path(__file__).with_name("yolo_resplit_experiment") / "3_sample_gallery.py")
 gallery = importlib.util.module_from_spec(spec)
@@ -14,8 +15,7 @@ read_json, CLASS_NAMES = gallery.read_json, gallery.CLASS_NAMES
 MODEL_LABELS = {"aligned": "정방향 모델", "warped": "예비 모델"}
 CSS = """<style>
 [data-testid="stApp"] {
-    background:radial-gradient(ellipse at 100% 0%,#eee7f5 0%,transparent 45%),
-               radial-gradient(ellipse at 0% 20%,#fbeef2 0%,transparent 40%),#faf9fc;
+    background:#faf9fc;
     color:#342d40;
 }
 [data-testid="stHeader"] {background:rgba(250,249,252,.75);backdrop-filter:blur(16px)}
@@ -23,9 +23,9 @@ CSS = """<style>
     max-width:1680px;padding:2rem clamp(1.25rem,3vw,3rem) 4rem;
 }
 .yolo-hero {
-    background:linear-gradient(115deg,#d98ca7 0%,#b582ac 46%,#80629f 100%);
+    background:#80629f;
     padding:clamp(26px,3.5vw,48px);border-radius:22px;margin:4px 0 30px;
-    box-shadow:0 12px 36px rgba(117,79,136,.16);border:1px solid rgba(255,255,255,.3);
+    box-shadow:none;border:1px solid rgba(255,255,255,.3);
 }
 .yolo-hero h1 {
     color:#fff!important;margin:0!important;padding:0!important;
@@ -44,7 +44,7 @@ CSS = """<style>
 }
 [data-testid="stMetric"] {
     background:rgba(255,255,255,.85);border:1px solid #ebe3ef;border-radius:16px;
-    padding:20px 22px;box-shadow:0 5px 20px rgba(82,55,103,.04);
+    padding:20px 22px;box-shadow:none;
 }
 [data-testid="stMetricLabel"] {color:#81748c;font-size:13px}
 [data-testid="stMetricValue"] {color:#805b91;font-weight:700;letter-spacing:-1px}
@@ -60,6 +60,8 @@ CSS = """<style>
 [data-testid="stDownloadButton"] button:hover,[data-testid="stSidebar"] button[kind="secondary"]:hover {
     background:#f2e8f5;border-color:#b88ebf;color:#664078;
 }
+[data-testid="stPills"] button {border-color:#ddcde5;color:#79558e;background:#faf5fc}
+[data-testid="stPills"] button[aria-pressed="true"] {background:#eee5f3;border-color:#aa86ba;color:#664078}
 figure {margin:0;border:1px solid #e9e1ee;border-radius:14px;background:white;overflow:hidden}
 figure img {width:100%;height:auto}figcaption {font-weight:600;padding:14px;color:#795b89}
 </style>"""
@@ -150,6 +152,7 @@ def show(root):
         column.metric(label, value)
     st.caption(f'{split} 전체 성능 · IoU {iou} · confidence {summary["confidence"]} · 정방향 {stats["routes"].get("aligned", 0)}장 / 예비 {stats["routes"].get("warped", 0)}장')
     st.caption("저장된 YOLO11s 시스템 결과입니다. 검색 필터는 조회 목록에 적용되며 상단 성능과 평가 표는 선택한 val/test 전체 기준입니다. 학습·추론은 실행하지 않습니다.")
+    show_question_panel(run, split, iou, [r["id"] for r in selected])
     overview, detail, evaluation = st.tabs(["검사 현황", "이미지 상세", "평가 결과"])
     with overview:
         table = pd.DataFrame([dict(검사_ID=r["id"], 사용_모델=MODEL_LABELS[r["model"]], 상태=r["status"],
@@ -163,8 +166,7 @@ def show(root):
             st.vega_lite_chart(pd.DataFrame(counts.items(), columns=["결함", "예측 수"]), {
                 "height": 290,
                 "mark": {"type": "bar", "cornerRadiusTopLeft": 7, "cornerRadiusTopRight": 7,
-                         "color": {"gradient": "linear", "x1": 0, "y1": 1, "x2": 0, "y2": 0,
-                                   "stops": [{"offset": 0, "color": "#e6a0ba"}, {"offset": 1, "color": "#8c69ae"}]}},
+                         "color": "#df8eae", "opacity": .55},
                 "encoding": {"x": {"field": "결함", "type": "nominal", "sort": None,
                                    "axis": {"labelAngle": 0, "title": None}},
                              "y": {"field": "예측 수", "type": "quantitative", "title": "예측 수"},

@@ -3,6 +3,7 @@ import importlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 from streamlit.testing.v1 import AppTest
@@ -78,6 +79,33 @@ class YoloDashboardTest(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertTrue(app.info)
             self.assertFalse(app.metric)
+
+    def test_question_form_scope_reset_and_model_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            app = self.app(root)
+            question = next(t for t in app.text_input if t.label == "질문")
+            question.set_value("현재 검사 결과를 요약해줘")
+            next(b for b in app.button if b.label == "질문하기").click().run()
+            self.assertFalse(app.exception)
+            self.assertIn("test 전체 2장", app.session_state["inspection_qa_answer"]["answer"])
+            next(s for s in app.selectbox if s.label == "데이터 범위").set_value("val").run()
+            self.assertNotIn("inspection_qa_answer", app.session_state)
+            next(t for t in app.text_input if t.label == "검사 ID 검색").set_value("missing").run()
+            next(t for t in app.text_input if t.label == "질문").set_value("현재 검색 조건의 결과를 요약해줘")
+            next(b for b in app.button if b.label == "질문하기").click().run()
+            self.assertIn("검색 결과가 없어", app.session_state["inspection_qa_answer"]["answer"])
+            next(s for s in app.selectbox if s.label == "답변 모델").set_value("Ollama").run()
+            next(b for b in app.button if b.label == "질문하기").click().run()
+            self.assertTrue(any("모델명을 입력" in w.value for w in app.warning))
+            with patch("tools.inspection_qa.streamlit_panel.create_model", side_effect=RuntimeError("연결 실패")) as model:
+                next(t for t in app.text_input if t.label == "Ollama 모델명").set_value("example").run()
+                model.assert_not_called()
+                next(b for b in app.button if b.label == "질문하기").click().run()
+                model.assert_called_once_with("ollama/example")
+            self.assertFalse(app.exception)
+            self.assertTrue(any("연결 실패" in e.value for e in app.error))
 
 
 if __name__ == "__main__":
