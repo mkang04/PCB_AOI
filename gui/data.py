@@ -1,7 +1,9 @@
 """대시보드 데이터 위치와 기록 읽기 (경로·JSON·CSV만 다루고 영상 처리·검출은 하지 않는다).
 
-기본 데이터는 정방향 H 재분할 데이터셋(dataset/DeepPCB-resplit/aligned_H: AKAZE H로 정자세로 되돌린 정합 영상)과
-그 데이터로 학습한 YOLO11s(outputs/yolo_resplit_experiment/training/aligned_H)다 (docs/6-5).
+대시보드는 최종 검사 흐름 A(docs/6-5 5절)를 보여준다: 틀어진 검사 영상 → AKAZE 자동 정합 → 성공하면 정합 영상
+모델(aligned_H), 아니면 틀어진 영상 모델(warped_inverse_H) → 상자를 틀어진 좌표로 되돌려 같은 정답으로 채점.
+검사 입력·정답은 dataset/DeepPCB-resplit/warped_inverse_H(틀어진 영상 좌표), 모델은 outputs/yolo_resplit_experiment/training/
+<모델>/yolo_날짜시간이다. 정합·배정 로직은 tools/yolo_resplit_experiment/4_measure_pipeline_time.py를 그대로 쓴다(worker.py).
 검출기 비교 결과(6-3)는 옛 분할(DeepPCB-warped-detection) 기준 참고 자료로 읽는다.
 """
 
@@ -16,8 +18,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "tools"))
 import detection_experiment  # noqa: E402
 
-DEFAULT_DATASET = PROJECT_ROOT / "dataset" / "DeepPCB-resplit" / "aligned_H"   # 정합 영상·정합 좌표 정답
-DEFAULT_RUNS = PROJECT_ROOT / "outputs" / "yolo_resplit_experiment" / "training" / "aligned_H"  # 학습 폴더(yolo_날짜시간)
+RESPLIT_ROOT = PROJECT_ROOT / "dataset" / "DeepPCB-resplit"
+DEFAULT_DATASET = RESPLIT_ROOT / "warped_inverse_H"   # 검사 입력(틀어진 영상) · 틀어진 좌표 정답 = 흐름 A의 채점 기준
+ALIGNED_DATASET = RESPLIT_ROOT / "aligned_H"          # 정합 영상 모델의 데이터셋(해시 확인·자동 정합 기록)
+RESPLIT_OUTPUTS = PROJECT_ROOT / "outputs" / "yolo_resplit_experiment"
+DEFAULT_RUNS = RESPLIT_OUTPUTS / "training"            # <모델>/yolo_날짜시간 학습 폴더의 상위 폴더
+MODEL_VARIANTS = ("aligned_H", "warped_inverse_H")     # 흐름 A의 두 모델 (기본, 예비)
 FILTER_DIR = PROJECT_ROOT / "outputs" / "diff_filter_experiment"   # val 임계값 선택 결과(filter_날짜시간)
 COMPARISON_DIR = PROJECT_ROOT / "outputs" / "detector_comparison"
 TEMPLATE_ROOT = PROJECT_ROOT / "dataset" / "DeepPCB" / "PCBData"
@@ -35,14 +41,10 @@ KIND_KO = {"open": "단선", "short": "합선", "mousebite": "마우스바이트
 
 # 비교 결과의 방법 이름 → 표시 이름 (method "yolo"는 버전 구분 전 비교의 YOLO11s)
 METHOD_NAMES = {"aligned_H": "YOLO11s · 정합 영상", "warped_inverse_H": "YOLO11s · 틀어진 영상",
-                "system": "두 모델 묶음", "rf": "RF (AKAZE)", "rfdetr": "RF-DETR", "yolo": "YOLO11s", "yolo11s": "YOLO11s",
+                "system": "흐름 A (두 모델 묶음)", "rf": "RF (AKAZE)", "rfdetr": "RF-DETR", "yolo": "YOLO11s", "yolo11s": "YOLO11s",
                 "yolov8s": "YOLOv8s", "yolo26s": "YOLO26s"}
 GUI_METHODS = ("yolo11s", "yolo")   # 6-3 비교 결과에서 YOLO11s 행 이름 (옛 분할 임계값 대체용)
-RESPLIT_VARIANTS = ("aligned_H", "warped_inverse_H")
-# docs/6-5 5절: 정합 성공 영상은 aligned_H 모델, 실패 영상(test 15장)은 warped_inverse_H 모델로 검사해
-# 틀어진 좌표 정답으로 채점한 test 224장 결과. 일회성 계산이라 결과 파일이 없어 문서 값을 옮겨 적는다.
-RESPLIT_SYSTEM = dict(method="system", threshold=.6, tp=1450, fp=20, fn=59,
-                      source="docs/6-5_yolo_resplit_inverse_vs_forward_H.md 5절")
+RESPLIT_VARIANTS = MODEL_VARIANTS
 
 # 모델 비교 표에 보여줄 열: (summary.csv 열, 표 제목, 형식)
 COMPARE_COLUMNS = [
@@ -57,6 +59,20 @@ COMPARE_COLUMNS = [
     ("location_f1", "위치만\nF1", "float3"),
     ("mean_ms", "평균\n시간(ms)", "float1"),
 ]
+
+
+# 흐름 A 배정 표시 (검사 칸 설명·로그)
+STATUS_TEXT = {"ok": "정합 성공", "review": "정합 검토 판정", "failed": "정합 실패", "no_reference": "기준 영상 없음"}
+ROUTE_TEXT = {"aligned_H": "정합 영상 모델", "warped_inverse_H": "틀어진 영상 모델(예비)"}
+
+
+def route_text(result):
+    """예: '정합 성공 → 정합 영상 모델', '정합 실패 → 틀어진 영상 모델(예비)'. 배정 정보가 없으면 빈 글자."""
+    route = result.get("route")
+    if not route:
+        return ""
+    status = result.get("status")
+    return f"{STATUS_TEXT.get(status, status or '-')} → {ROUTE_TEXT.get(route, route)}"
 
 
 @dataclass(frozen=True)
@@ -145,14 +161,11 @@ def gui_threshold(dataset=DEFAULT_DATASET):
     return None, None
 
 
-def load_predictions(run, manifest):
-    """학습 폴더 옆에 저장된 미리 검출 결과(predictions_날짜시간/predictions.json)를 검사 캐시로 읽는다.
+def _saved_predictions(run, manifest):
+    """학습 폴더 옆 미리 검출 결과(predictions_날짜시간) 중 데이터셋·가중치 해시가 맞는 가장 최근 것.
 
-    데이터셋 해시와 가중치 해시가 모두 같은 가장 최근 결과만 쓴다. best.pt가 없는 PC(Colab 학습)에서도
-    데이터셋 영상은 이 결과로 바로 볼 수 있다. 반환: (영상 ID → dict(detections, time_ms, device), 파일) 또는 ({}, None).
+    반환: (영상 ID → 검출 기록, 파일, 장치 이름) 또는 ({}, None, None).
     """
-    if run is None or manifest is None:
-        return {}, None
     best = read_json(Path(run) / "summary.json").get("best_sha256")
     for path in sorted(Path(run).parent.glob("predictions_*/predictions.json"), reverse=True):
         try:
@@ -163,16 +176,62 @@ def load_predictions(run, manifest):
         if saved.get("dataset_hash") != manifest.get("dataset_hash") or provenance.get("weights_sha256") != best:
             continue
         hardware = provenance.get("hardware") or {}
-        device = f"{hardware.get('gpu') or hardware.get('device') or '-'} (미리 검출)"
-        cache = {}
-        for item in saved.get("images", []):
-            if item.get("status") != "ok":
+        items = {i["id"]: i for i in saved.get("images", []) if i.get("status") == "ok"}
+        return items, path, hardware.get("gpu") or hardware.get("device") or "-"
+    return {}, None, None
+
+
+def auto_route(aligned_record):
+    """자동 정합 판정만으로 모델을 고른다(사람 승인·수동 보정은 무인 검사에서 쓸 수 없으므로 제외).
+
+    정합 기록 경로 …/<ok|review|failed>/<ID>/diagnosis.json의 폴더가 자동 판정이다.
+    4_measure_pipeline_time.py가 그 자리에서 다시 정합한 판정·H와 test 224장 모두 같았다.
+    반환: (모델 이름, 자동 판정)
+    """
+    alignment = (aligned_record or {}).get("alignment") or {}
+    parts = Path(alignment.get("path") or "").parts
+    status = parts[-3] if len(parts) >= 3 else "-"
+    ok = alignment.get("method") == "automatic" and status == "ok"
+    return ("aligned_H" if ok else "warped_inverse_H"), status
+
+
+def load_system_cache(runs, manifests):
+    """흐름 A를 미리 검출 결과로 재현한 검사 캐시(상자는 틀어진 영상 좌표, 신뢰도 0.05 이상 전부).
+
+    자동 정합 성공 영상은 정합 영상 모델의 결과를 정합 H의 역행렬로 되돌리고, 나머지는 틀어진 영상 모델의 결과를 쓴다.
+    test 224장에서 Colab 실측(4_measure_pipeline_time run)과 같은 TP 1450 · FP 22 · FN 59가 나온다.
+    반환: (영상 ID → dict(detections, time_ms, device, route, status, time_label), 읽은 파일 목록)
+    """
+    import numpy as np
+
+    saved, devices, paths = {}, {}, []
+    for variant in MODEL_VARIANTS:
+        saved[variant], path, devices[variant] = _saved_predictions(runs[variant], manifests[variant])
+        if path is not None:
+            paths.append(path)
+    aligned = {r["id"]: r for r in manifests["aligned_H"]["records"]}
+    cache = {}
+    for record in manifests["warped_inverse_H"]["records"]:
+        if record["split"] not in ("val", "test"):
+            continue
+        key = record["id"]
+        route, status = auto_route(aligned.get(key))
+        item = saved[route].get(key)
+        if item is None:
+            continue
+        inverse = np.linalg.inv(np.float64(aligned[key]["alignment"]["H"])) if route == "aligned_H" else None
+        boxes = []
+        for prediction in item.get("predictions", []):
+            bbox = list(prediction["bbox"]) if inverse is None else detection_experiment.transform_box(
+                prediction["bbox"], inverse, record["width"], record["height"])
+            if bbox is None:
                 continue
-            detections = [dict(bbox=list(p["bbox"]), class_id=int(p["class_id"]), score=float(p["score"]),
-                               class_name=CLASS_NAMES[int(p["class_id"])]) for p in item.get("predictions", [])]
-            cache[item["id"]] = dict(detections=detections, time_ms=float(item.get("time_ms") or 0), device=device)
-        return cache, path
-    return {}, None
+            class_id = int(prediction["class_id"])
+            boxes.append(dict(bbox=bbox, class_id=class_id, score=float(prediction["score"]),
+                              class_name=CLASS_NAMES[class_id]))
+        cache[key] = dict(detections=boxes, time_ms=float(item.get("time_ms") or 0), time_label="검출",
+                          device=f"{devices[route]} (미리 검출)", route=route, status=status)
+    return cache, paths
 
 
 def _scores(tp, fp, fn):
@@ -182,11 +241,41 @@ def _scores(tp, fp, fn):
     return dict(precision=precision, recall=recall, f1=f1)
 
 
-def load_resplit_compare():
-    """재분할(DeepPCB-resplit) test 표: 데이터셋마다 가장 최근 diff_filter 결과의 필터 전 test 성능.
+def _latest(pattern):
+    found = sorted(RESPLIT_OUTPUTS.glob(pattern))
+    return found[-1] if found else None
 
-    임계값은 val F1 최대(baseline), 평균 시간은 미리 검출 결과(predictions.json)의 test 평균이다.
-    두 데이터셋이 다 있으면 docs/6-5 5절의 두 모델 묶음 결과를 덧붙인다. 반환: 표 dict 또는 None.
+
+def load_system_result():
+    """흐름 A 시스템 평가(2_evaluate_system, system_날짜시간)의 test 결과. 반환: (점수 dict, 폴더) 또는 (None, None)."""
+    path = _latest("system_*/summary.json")
+    if path is None:
+        return None, None
+    try:
+        summary = read_json(path)
+        scores = summary["results"]["test"]["scores"]["system"][str(EVAL_IOU)]
+        return dict(threshold=summary.get("confidence"), images=summary["results"]["test"].get("images"),
+                    routes=summary["results"]["test"].get("routes"), **scores), path.parent
+    except (OSError, ValueError, KeyError):
+        return None, None
+
+
+def load_pipeline_time():
+    """흐름 A 처리 시간 실측(4_measure_pipeline_time run, timing_날짜시간). 반환: (summary, 폴더) 또는 (None, None)."""
+    path = _latest("timing_*/summary.json")
+    if path is None:
+        return None, None
+    try:
+        return read_json(path), path.parent
+    except (OSError, ValueError):
+        return None, None
+
+
+def load_resplit_compare():
+    """재분할(DeepPCB-resplit) test 카드: 대시보드가 쓰는 흐름 A와 두 모델 각각의 성능.
+
+    두 모델 행은 가장 최근 diff_filter 결과의 필터 전 test 성능(임계값은 val F1 최대), 평균 시간은 YOLO만이다.
+    흐름 A 행은 시스템 평가 결과 파일, 평균 시간은 정합을 포함한 처리 시간 실측이다. 반환: 표 dict 또는 None.
     """
     found = {}
     for path in sorted(FILTER_DIR.glob("filter_*/summary.json")):
@@ -214,20 +303,35 @@ def load_resplit_compare():
         rows.append(dict(method=variant, threshold=summary["baseline"]["confidence"], f1=c["f1"],
                          precision=c["precision"], recall=c["recall"], tp=c["tp"], fp=c["fp"], fn=c["fn"],
                          location_f1=None, mean_ms=sum(times) / len(times) if times else None))
+    system, system_folder = load_system_result()
+    timing, timing_folder = load_pipeline_time()
+    if system is not None:
+        c, location = system["classification"], system.get("location") or {}
+        mean_ms = timing["time_ms"]["total_ms"]["mean"] if timing else None
+        rows.append(dict(method="system", threshold=system.get("threshold"), f1=c["f1"], precision=c["precision"],
+                         recall=c["recall"], tp=c["tp"], fp=c["fp"], fn=c["fn"], location_f1=location.get("f1"),
+                         mean_ms=mean_ms))
+        folders.append(system_folder.name)
+        images = system.get("images") or images
+    if timing_folder is not None:
+        folders.append(timing_folder.name)
     if not rows:
         return None
-    if len(rows) == len(RESPLIT_VARIANTS):
-        system = RESPLIT_SYSTEM
-        rows.append(dict(system, **_scores(system["tp"], system["fp"], system["fn"]), location_f1=None, mean_ms=None))
+    current = "system" if system is not None else "aligned_H"
+    routes = (system or {}).get("routes") or {}
+    env = (timing or {}).get("environment") or {}
+    notes = [f"흐름 A: 자동 정합 성공은 정합 영상 모델, 나머지는 틀어진 영상 모델로 검사해 같은 정답으로 채점"
+             f" (시스템 평가 배정 {routes.get('aligned', '-')} + {routes.get('warped', '-')}장, 사람이 승인한 정합 포함)",
+             "대시보드는 사람 승인 없이 자동 판정만으로 배정한다(194 + 30장). 이때 test는 TP 1450 · FP 22 · FN 59 (F1 0.973)",
+             "평균 시간: 두 모델 행은 YOLO만(Colab T4), 흐름 A 행은 정합부터 좌표 되돌리기까지"
+             + (f"({env.get('gpu') or 'CPU'}, OpenCV {env.get('opencv_threads')}스레드)" if env else "") + " · 파일 읽기 제외"]
     # 카드 구성(widgets/compare_view.py): 제목 · 핵심 수치(kpi_method 행) · 기준 한 줄(meta) · 표 · 경고 · 짧은 설명 · 출처
-    return dict(kind="current", title=f"현재 대시보드 모델 · 재분할 test {images or '-'}장", badge="사용 중",
-                rows=rows, images=images, adopted=("aligned_H",), kpi_method="aligned_H",
-                meta=f"IoU {EVAL_IOU} 이상 · 종류 일치 기준 · 임계값은 val 226장에서 F1이 가장 높은 값 (필터 없음)",
-                warning="아래 공식 분할 표와 점수를 직접 비교하지 마세요. 처음 보는 기판이 없는 분할이라 더 쉬운 시험입니다 "
-                        "(docs/6-5 1.3절).",
-                notes=["두 모델 묶음: 정합에 실패한 영상만 틀어진 영상 모델로 검사한 결과 (docs/6-5 5절 값)",
-                       "평균 시간: Colab Tesla T4, 파일 읽기 제외"],
-                details=" · ".join(folders))
+    return dict(kind="current", title=f"현재 검사 흐름 A · 재분할 test {images or '-'}장", badge="사용 중",
+                rows=rows, images=images, adopted=(current,), kpi_method=current,
+                meta=f"IoU {EVAL_IOU} 이상 · 종류 일치 기준 · 임계값은 val에서 F1이 가장 높은 값 (필터 없음)",
+                warning="학습에 쓴 기판의 새 영상으로 잰 성능입니다. 처음 보는 기판에서의 성능은 아래 공식 분할 표를 "
+                        "보세요 (docs/6-5 1.3절).",
+                notes=notes, details=" · ".join(folders))
 
 
 def load_compare():

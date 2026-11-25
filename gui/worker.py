@@ -1,10 +1,14 @@
-"""YOLO 검출 호출 전용 QThread 워커와 판정 계산 (pcb-aoi-gui-design 2.5).
+"""검사 흐름 A 호출 전용 QThread 워커와 판정 계산 (pcb-aoi-gui-design 2.5).
 
-검출은 6-4_train_yolo.py의 load_detector·detect, 평가는 6-3_compare_detectors.py의 evaluate_image와
-3-3의 evaluate_boxes를 그대로 쓴다. 위젯은 건드리지 않고 결과와 로그를 Signal로만 보낸다.
+검사는 tools/yolo_resplit_experiment/4_measure_pipeline_time.py의 inspect(AKAZE 자동 정합 → 모델 선택 →
+YOLO → 좌표 되돌리기)를 그대로 부른다. 모델 로드·검출은 6-4_train_yolo.py의 load_detector·detect,
+평가는 6-3_compare_detectors.py의 evaluate_image와 3-3의 evaluate_boxes를 쓴다.
+위젯은 건드리지 않고 결과와 로그를 Signal로만 보낸다.
 """
 
+import argparse
 import importlib
+import sys
 import threading
 from pathlib import Path
 
@@ -18,16 +22,24 @@ from . import data
 yolo = importlib.import_module("6-4_train_yolo")
 compare = importlib.import_module("6-3_compare_detectors")
 boxes_eval = compare.evaluation   # 3-3_akaze_defect_candidates (evaluate_boxes)
+sys.path.insert(0, str(data.PROJECT_ROOT / "tools" / "yolo_resplit_experiment"))
+pipeline = importlib.import_module("4_measure_pipeline_time")   # 흐름 A (정합·배정·좌표 되돌리기)
 
 # 1.7 오류 안내 문구
 MSG_NO_MODEL = "검출 모델이 없습니다. 먼저 YOLO를 학습하세요."
 MSG_NO_PACKAGE = "ultralytics·torch가 설치되지 않았습니다. requirements-yolo.txt로 설치하세요."
+MSG_NO_OPENCV = "AKAZE 정합에 opencv-contrib-python 5가 필요합니다. 설치 후 다시 실행하세요."
 MSG_IMAGE = "영상을 읽지 못했습니다. 다른 이미지를 선택하세요."
 MSG_OTHER = "검사 중 오류가 발생했습니다. 로그를 확인하세요."
 
 # 모델은 한 번만 불러와 검사·집계 워커가 함께 쓴다. 동시에 predict하지 않도록 잠근다.
 _LOCK = threading.RLock()
 _DETECTORS = {}
+_AKAZE = {}
+
+
+class MissingOpenCV(Exception):
+    pass
 
 
 class _Stopped(Exception):
@@ -62,7 +74,84 @@ def run_detection(detector, image):
     return boxes, time_ms
 
 
+def get_models(context):
+    """흐름 A의 두 모델(aligned_H, warped_inverse_H). context = dict(runs, manifests), 모델별 학습 폴더·manifest."""
+    return {v: get_detector(context["runs"][v], context["manifests"][v]) for v in data.MODEL_VARIANTS}
+
+
+def get_akaze():
+    """데이터셋을 만든 정합 실행(3-2)과 같은 설정의 AKAZE. 처음 한 번만 만든다."""
+    with _LOCK:
+        if not _AKAZE:
+            factory = getattr(getattr(cv2, "xfeatures2d", None), "AKAZE_create", None)
+            if factory is None:
+                raise MissingOpenCV("cv2.xfeatures2d.AKAZE_create가 없습니다 (opencv-contrib-python 5 필요)")
+            settings = pipeline.registration_settings(pipeline.REGISTRATION)
+            _AKAZE.update(detector=factory(threshold=settings["threshold"], max_points=settings["nfeatures"]),
+                          options=argparse.Namespace(**settings))
+        return _AKAZE
+
+
+def pipeline_inputs(sample):
+    """흐름 A 입력: 검사 영상(틀어진 영상), 기준 temp, 흰 바탕 판정용 원본 test (모두 회색조).
+
+    직접 연 영상은 파일 이름(ID)으로 0-1 라벨을 찾아 기준을 정한다. 못 찾으면 (영상, None, None).
+    """
+    if sample.record is not None:
+        return pipeline.load_inputs(sample.record, pipeline.DATASET, pipeline.ORIGINALS, pipeline.WARPED_LABELS)
+    moving = pipeline.read_gray(sample.image)
+    label = pipeline.WARPED_LABELS / f"{sample.image.stem}.json"
+    if not label.is_file():
+        return moving, None, None
+    meta = data.read_json(label)
+    return (moving, pipeline.read_gray(pipeline.ORIGINALS / meta["src_temp"]),
+            pipeline.read_gray(pipeline.ORIGINALS / meta["src_test"]))
+
+
+def run_pipeline(sample, context):
+    """영상 한 장을 흐름 A로 검사한다. 반환: (검사 결과 dict, 기준 temp 또는 None).
+
+    결과: detections(틀어진 영상 좌표, 신뢰도 0.05 이상 전부), time_ms(정합~좌표 되돌리기), route(모델),
+    status·reason(자동 정합 판정), H(정합 H, warped → temp, 정합 영상 모델로 갔을 때만).
+    """
+    models = get_models(context)
+    moving, reference, test_image = pipeline_inputs(sample)
+    with _LOCK:
+        for detector in models.values():
+            if not detector["warmed"]:
+                detector["model"].predict(np.full((640, 640, 3), 255, np.uint8), imgsz=640,
+                                          device=detector["device"], verbose=False)
+                detector["warmed"] = True
+        # ultralytics를 불러오면 OpenCV가 1스레드가 된다. 정합 기록(3-2)·실측과 같은 기본 스레드로 되돌린다.
+        cv2.setNumThreads(pipeline.OPENCV_DEFAULT_THREADS)
+        if reference is None:
+            detector = models["warped_inverse_H"]
+            boxes, time_ms = yolo.detect(detector["model"], cv2.cvtColor(moving, cv2.COLOR_GRAY2BGR), detector["device"])
+            route, status, reason, matrix = "warped_inverse_H", "no_reference", "기준 영상을 찾지 못함", None
+            times = dict(total_ms=time_ms, registration_ms=0.0)
+        else:
+            akaze = get_akaze()
+            times, route, record, boxes = pipeline.inspect(moving, reference, test_image, akaze["detector"],
+                                                           akaze["options"], models, confidence=0)
+            status, reason = record["status"], record.get("reason") or ""
+            matrix = record.get("H") if route == "aligned_H" else None
+    for box in boxes:
+        box["class_name"] = data.CLASS_NAMES[box["class_id"]]
+    return dict(detections=boxes, time_ms=times["total_ms"], registration_ms=times.get("registration_ms"),
+                time_label="정합+검출" if reference is not None else "검출",
+                device=models[route]["device_text"], route=route, status=status, reason=reason, H=matrix), reference
+
+
+def template_from(reference, matrix, shape):
+    # 직접 연 영상의 기준 칸: 이번 정합 H의 역행렬로 temp를 검사 영상 좌표에 맞춘다(표시용, 빈 곳 흰색).
+    height, width = shape[:2]
+    return cv2.warpPerspective(reference, np.linalg.inv(np.float64(matrix)), (width, height),
+                               flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+
+
 def error_message(exc):
+    if isinstance(exc, MissingOpenCV):
+        return MSG_NO_OPENCV
     if isinstance(exc, ImportError):
         return MSG_NO_PACKAGE
     if isinstance(exc, FileNotFoundError):
@@ -230,16 +319,16 @@ class ThumbWorker(QThread):
 
 
 class InspectWorker(QThread):
-    """영상 한 장을 불러와 YOLO로 검출한다. cached가 있으면 다시 검출하지 않는다."""
+    """영상 한 장을 흐름 A로 검사한다(정합 → 모델 선택 → YOLO). cached가 있으면 다시 검사하지 않는다."""
 
     log = Signal(str, str)          # 단계, 메시지
     progress = Signal(int)
     done = Signal(object)
     failed = Signal(str, str)       # 화면 안내 문구, 자세한 내용
 
-    def __init__(self, sample, run, manifest, cached=None):
+    def __init__(self, sample, context, cached=None):
         super().__init__()
-        self.sample, self.run_dir, self.manifest, self.cached = sample, run, manifest, cached
+        self.sample, self.context, self.cached = sample, context, cached
 
     def _check(self):
         if self.isInterruptionRequested():
@@ -254,19 +343,21 @@ class InspectWorker(QThread):
             gt = data.truth_boxes(sample.record) if sample.record is not None else None
             self._check()
             if self.cached is None:
-                fresh = not _DETECTORS
-                if fresh:
-                    self.log.emit("로드", "YOLO 모델을 불러옵니다 (처음 한 번)")
-                detector = get_detector(self.run_dir, self.manifest)
-                if fresh:
-                    self.log.emit("로드", f"모델 {Path(detector['metadata']['model']).stem} · "
-                                         f"{self.run_dir.name} · 장치 {detector['device_text']}")
-                self.progress.emit(50)
+                if not _DETECTORS:
+                    self.log.emit("로드", "YOLO 모델 2개를 불러옵니다 (처음 한 번)")
+                self.progress.emit(40)
                 self._check()
-                detections, time_ms = run_detection(detector, image)
-                cached = dict(detections=detections, time_ms=time_ms, device=detector["device_text"])
-                self.log.emit("검출", f"{sample.id} 후보 {len(detections)}개 (신뢰도 {yolo.MINIMUM_SCORE} 이상, "
-                                     f"{time_ms:.0f} ms · {detector['device_text']})")
+                cached, reference = run_pipeline(sample, self.context)
+                if sample.record is None:
+                    # 직접 연 영상: 이번 정합 결과로 기준 칸을 채운다.
+                    if cached["H"] is not None:
+                        template, template_note = template_from(reference, cached["H"], image.shape), "이번 정합 H로 맞춤"
+                    else:
+                        template_note = (f"{data.STATUS_TEXT.get(cached['status'], cached['status'])} · 맞추지 않음"
+                                         if reference is not None else "파일 이름으로 기준 영상을 찾지 못함")
+                self.log.emit("검출", f"{sample.id} {data.route_text(cached)} · 후보 {len(cached['detections'])}개 "
+                                     f"(정합 {cached['registration_ms']:.0f} ms · 전체 {cached['time_ms']:.0f} ms · "
+                                     f"{cached['device']})")
             else:
                 cached = self.cached
             self.progress.emit(100)
@@ -289,10 +380,10 @@ class IndexWorker(QThread):
     log = Signal(str, str)
     finished_all = Signal(int)      # 실패한 장 수
 
-    def __init__(self, samples, run, manifest, done_ids):
+    def __init__(self, samples, context, done_ids):
         super().__init__()
         self.samples = [s for s in samples if s.id not in done_ids]
-        self.run_dir, self.manifest, self.total = run, manifest, len(samples)
+        self.context, self.total = context, len(samples)
         self.offset = self.total - len(self.samples)
 
     def run(self):
@@ -303,7 +394,7 @@ class IndexWorker(QThread):
             self.finished_all.emit(0)
             return
         try:
-            detector = get_detector(self.run_dir, self.manifest)
+            get_models(self.context)
         except Exception as exc:  # noqa: BLE001 - 모델이 없으면 집계도 하지 않는다
             self.log.emit("오류", f"집계 중단: {type(exc).__name__}: {exc}")
             return
@@ -313,8 +404,8 @@ class IndexWorker(QThread):
             if number % 10 == 0:
                 self.progress.emit(self.offset + number, self.total)
             try:
-                detections, time_ms = run_detection(detector, yolo.read_image(sample.image))
-                self.item.emit(sample.id, dict(detections=detections, time_ms=time_ms, device=detector["device_text"]))
+                result, _ = run_pipeline(sample, self.context)
+                self.item.emit(sample.id, result)
             except Exception as exc:  # noqa: BLE001 - 한 장 실패로 전체 집계를 멈추지 않는다
                 failed += 1
                 self.log.emit("오류", f"{sample.id} 집계 실패: {type(exc).__name__}: {exc}")
