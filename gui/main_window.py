@@ -1,11 +1,14 @@
 """대시보드 메인 창: 배치와 상태 전환만 담당한다 (pcb-aoi-gui-design 1.6~1.7, 2.0).
 
-검사 알고리즘은 YOLO11s(6-4_train_yolo.py)이다. 영상을 고르면 검출하고(이미 검출한 영상은 저장해 둔 후보를 쓴다),
+검사는 흐름 A(docs/6-5 5절)다: 틀어진 검사 영상 → AKAZE 자동 정합 → 성공하면 정합 영상 모델, 아니면 틀어진 영상
+모델(YOLO11s 두 개) → 상자를 틀어진 영상 좌표로 되돌림. 데이터셋 영상은 두 모델의 미리 검출 결과를 자동 정합 판정대로
+조합해 바로 보여주고, [다시 검사]와 직접 연 영상은 그 자리에서 정합부터 검사한다(worker.run_pipeline).
 신뢰도 임계값을 바꾸면 다시 검출하지 않고 최종 결함·판정만 다시 계산한다.
 """
 
 import html
 import json
+from collections import Counter
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRect, QSize, QStringListModel, Qt, QTimer, QUrl
@@ -66,7 +69,10 @@ class MainWindow(QMainWindow):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         shadow = 2 * theme.WINDOW_SHADOW_MARGIN
         self.setMinimumSize(theme.MIN_WIDTH + shadow, theme.MIN_HEIGHT + shadow)
-        self.dataset, self.runs, self.run, self.manifest = Path(dataset), Path(runs), None, None
+        # runs: 모델별 학습 폴더의 상위 폴더(training/<모델>/yolo_날짜시간). model_runs: 모델 → 고른 학습 폴더
+        # context: 흐름 A 검사에 필요한 두 모델의 학습 폴더·manifest (워커에 넘긴다)
+        self.dataset, self.runs, self.manifest = Path(dataset), Path(runs), None
+        self.model_runs, self.context = {}, None
         self.samples, self.visible, self.result, self.judged = [], [], None, None
         self.cache = {}      # 영상 ID → dict(detections, time_ms, device): 한 번 검출한 후보
         self.summary = {}    # 영상 ID → (오검출 수, 미검출 수): 현재 임계값 기준
@@ -407,10 +413,10 @@ class MainWindow(QMainWindow):
         self.start_button.setProperty("running", running)
         self.start_button.style().unpolish(self.start_button)
         self.start_button.style().polish(self.start_button)
-        usable = start and self.current_sample() is not None and self.run is not None
+        usable = start and self.current_sample() is not None and self.context is not None
         self.start_button.setEnabled(stop if running else usable)
         self.start_button.setToolTip("검사 중지" if running else
-                                     ("YOLO로 이 영상을 다시 검출 (F5)" if self.run is not None else MSG_NO_MODEL))
+                                     ("이 영상을 정합부터 다시 검사 (F5)" if self.context is not None else MSG_NO_MODEL))
         for widget in (self.folder_button, self.filter_combo, self.combo, self.prev_button, self.next_button,
                        self.open_button):
             widget.setEnabled(not running)
@@ -419,29 +425,31 @@ class MainWindow(QMainWindow):
 
     # ---------- 데이터 ----------
     def load_model_info(self):
-        # 가장 최근 완료된 YOLO 학습 폴더(6-4 predict와 같은 규칙)
-        try:
-            self.run = yolo.select_run(self.runs)
-        except FileNotFoundError as exc:
-            self.run = None
-            self.log.add("오류", f"{exc} ({_relative(self.runs)})")
-            self.panel.show_notice(MSG_NO_MODEL)
-            self.panel.set_model_info([("학습 폴더", "없음")])
-            return
-        summary = data.read_json(self.run / "summary.json")
-        metrics = summary.get("val_metrics") or {}
-        rows = [("모델", Path(summary["model"]).stem), ("학습 폴더", _relative(self.run)),
-                ("가중치", summary.get("best_checkpoint", "-")), ("입력 크기", f"{summary.get('resolution', '-')}px"),
-                ("최소 신뢰도", f"{yolo.MINIMUM_SCORE} (이 값 미만은 후보에서 제외)"),
-                ("평가 기준", f"IoU {data.EVAL_IOU} 이상 · 종류 일치 (6-3과 같음)")]
-        if metrics.get("metrics/mAP50(B)") is not None:
-            rows.append(("val mAP50", f"{metrics['metrics/mAP50(B)']:.3f}"))
+        # 흐름 A의 두 모델: 모델마다 가장 최근 완료된 학습 폴더(6-4 predict와 같은 규칙)
+        self.model_runs = {}
+        rows = [("검사 흐름", "AKAZE 자동 정합 → 성공: 정합 영상 모델 · 그 밖: 틀어진 영상 모델")]
+        for variant in data.MODEL_VARIANTS:
+            try:
+                run = yolo.select_run(self.runs / variant)
+            except FileNotFoundError as exc:
+                self.log.add("오류", f"{exc} ({_relative(self.runs / variant)})")
+                rows.append((data.ROUTE_TEXT[variant], "학습 폴더 없음"))
+                continue
+            summary = data.read_json(run / "summary.json")
+            self.model_runs[variant] = run
+            mAP50 = (summary.get("val_metrics") or {}).get("metrics/mAP50(B)")
+            rows.append((data.ROUTE_TEXT[variant], f"{Path(summary['model']).stem} · {_relative(run)}"
+                         + (f" · val mAP50 {mAP50:.3f}" if mAP50 is not None else "")))
+            self.log.add("로드", f"{data.ROUTE_TEXT[variant]} {Path(summary['model']).stem} ({_relative(run)})")
+            if not (run / summary.get("best_checkpoint", "")).is_file():
+                # Colab에서 학습한 경우 가중치가 이 PC에 없을 수 있다. 미리 검출 결과로만 표시한다.
+                self.log.add("오류", f"가중치 {summary.get('best_checkpoint')}가 없어 다시 검사·직접 연 영상 검사는 "
+                                    f"할 수 없습니다 (Drive에서 받아 {_relative(run)} 아래에 두세요)")
+        rows += [("최소 신뢰도", f"{yolo.MINIMUM_SCORE} (이 값 미만은 후보에서 제외)"),
+                 ("평가 기준", f"IoU {data.EVAL_IOU} 이상 · 종류 일치 · 틀어진 영상 좌표 정답")]
         self.panel.set_model_info(rows)
-        self.log.add("로드", f"검출 모델 {Path(summary['model']).stem} ({_relative(self.run)})")
-        if not (self.run / summary.get("best_checkpoint", "")).is_file():
-            # Colab에서 학습한 경우 가중치가 이 PC에 없을 수 있다. 미리 검출 결과로만 표시한다.
-            self.log.add("오류", f"가중치 {summary.get('best_checkpoint')}가 없어 다시 검사·직접 연 영상 검사는 "
-                                f"할 수 없습니다 (Drive에서 받아 {_relative(self.run)} 아래에 두세요)")
+        if len(self.model_runs) < len(data.MODEL_VARIANTS):
+            self.panel.show_notice(MSG_NO_MODEL)
 
     def load_dataset(self, dataset):
         self.dataset = Path(dataset)
@@ -465,22 +473,34 @@ class MainWindow(QMainWindow):
             self.panel.clear("검출 데이터셋(manifest.json)이 없습니다. 상태 줄의 데이터 폴더를 바꾸세요.")
             self.set_state("error")
             return
-        # 학습 폴더 옆의 미리 검출 결과가 같은 데이터셋·가중치면 캐시로 쓴다(best.pt가 없어도 볼 수 있다).
+        # 흐름 A 준비: 두 모델의 학습 폴더와 manifest. 정합 영상 모델 manifest는 해시 확인·자동 정합 기록에 쓴다.
+        self.context = None
         try:
-            saved, saved_path = data.load_predictions(self.run, self.manifest)
+            aligned = data.detection_experiment.load_manifest(data.ALIGNED_DATASET, verify_files=False)
+            if len(self.model_runs) == len(data.MODEL_VARIANTS):
+                self.context = dict(runs=self.model_runs,
+                                    manifests={"warped_inverse_H": self.manifest, "aligned_H": aligned})
         except (OSError, ValueError, KeyError) as exc:
-            saved, saved_path = {}, None
-            self.log.add("오류", f"미리 검출 결과를 읽지 못했습니다: {type(exc).__name__}: {exc}")
-        ids = {s.id for s in samples}
-        self.cache.update({k: v for k, v in saved.items() if k in ids})
-        if saved_path is not None:
-            self.log.add("로드", f"미리 검출 결과 {sum(k in ids for k in saved)}장 ({_relative(saved_path)})")
+            self.log.add("오류", f"정합 영상 데이터셋을 읽지 못했습니다: {type(exc).__name__}: {exc}")
+        # 두 모델의 미리 검출 결과를 자동 정합 판정대로 조합해 캐시로 쓴다(450장을 다시 검출하지 않는다).
+        if self.context is not None:
+            try:
+                saved, saved_paths = data.load_system_cache(self.context["runs"], self.context["manifests"])
+            except (OSError, ValueError, KeyError) as exc:
+                saved, saved_paths = {}, []
+                self.log.add("오류", f"미리 검출 결과를 읽지 못했습니다: {type(exc).__name__}: {exc}")
+            ids = {s.id for s in samples}
+            self.cache.update({k: v for k, v in saved.items() if k in ids})
+            routes = Counter(v["route"] for k, v in saved.items() if k in ids)
+            self.log.add("로드", f"미리 검출 결과 {sum(routes.values())}장 · 자동 정합 배정 "
+                                f"정합 영상 모델 {routes['aligned_H']} · 틀어진 영상 모델 {routes['warped_inverse_H']}"
+                                f" ({', '.join(_relative(p) for p in saved_paths)})")
         counts = {s: sum(x.split == s for x in samples) for s in ("val", "test")}
         self.log.add("로드", f"데이터셋 {self.dataset.name} · test {counts['test']}장 · val {counts['val']}장")
         self.apply_filter()
         # 필터용 집계: 모든 영상을 백그라운드로 미리 검출한다.
-        if self.run is not None:
-            self.index_worker = IndexWorker(samples, self.run, self.manifest, set(self.cache))
+        if self.context is not None:
+            self.index_worker = IndexWorker(samples, self.context, set(self.cache))
             self.index_worker.item.connect(self.on_index_item)
             self.index_worker.log.connect(self.log.add)
             self.index_worker.progress.connect(self.on_index_progress)
@@ -740,7 +760,7 @@ class MainWindow(QMainWindow):
 
     # ---------- 검사 ----------
     def inspect(self, sample, force):
-        if self.run is None and sample.id not in self.cache:
+        if self.context is None and sample.id not in self.cache:
             self.panel.show_notice(MSG_NO_MODEL)
             self.set_state("error")
             return
@@ -751,7 +771,7 @@ class MainWindow(QMainWindow):
         self.set_state("running")
         if force:
             self.log.add("로드", f"{sample.id} 다시 검사")
-        self.worker = InspectWorker(sample, self.run, self.manifest, cached)
+        self.worker = InspectWorker(sample, self.context, cached)
         self.worker.log.connect(self.log.add)
         self.worker.progress.connect(lambda value: self.log.set_progress(True, value))
         self.worker.done.connect(self.on_inspected)
@@ -777,8 +797,8 @@ class MainWindow(QMainWindow):
     def on_inspected(self, result):
         if self.sender() is not self.worker or self.state != "running":
             return
-        self.cache[result["id"]] = dict(detections=result["detections"], time_ms=result["time_ms"],
-                                        device=result["device"])
+        self.cache[result["id"]] = {k: result.get(k) for k in ("detections", "time_ms", "device", "time_label",
+                                                               "route", "status", "reason", "registration_ms")}
         sample = result["sample"]
         if sample.split != "file":
             self.summary[sample.id] = self._counts(sample)
@@ -840,7 +860,10 @@ class MainWindow(QMainWindow):
             self.test_view.set_array(result["overlay"])
         else:
             self.test_view.set_title("검사 (test)")
-            note = _relative(result["sample"].image) if result["sample"].split == "file" else ""
+            # 설명: 흐름 A 배정 (예: 정합 성공 → 정합 영상 모델), 직접 연 영상은 파일 경로도
+            note = data.route_text(result)
+            if result["sample"].split == "file":
+                note = " · ".join(t for t in (note, _relative(result["sample"].image)) if t)
             if on:
                 note = "기준 영상이 없어 겹쳐 볼 수 없습니다"
             self.test_view.set_array(result["inspection"], note)
@@ -1000,7 +1023,9 @@ class MainWindow(QMainWindow):
         image.save(str(image_path))
         verdicts = judged["verdicts"]
         summary = dict(id=result["id"], split=result["sample"].split, image=str(result["sample"].image),
-                       model=_relative(self.run) if self.run else None, threshold=self.panel.threshold(),
+                       model=_relative(self.model_runs[result["route"]]) if result.get("route") in self.model_runs
+                       else None, route=result.get("route"), alignment_status=result.get("status"),
+                       threshold=self.panel.threshold(),
                        minimum_score=yolo.MINIMUM_SCORE, iou=data.EVAL_IOU, time_ms=result["time_ms"],
                        device=result["device"], defect_count=len(judged["final"]), evaluation=judged["evaluation"],
                        defects=[{**c, "verdict": verdicts.get(c["index"])} for c in judged["final"]],

@@ -12,11 +12,12 @@ from .main_window import MainWindow
 
 
 def main():
-    parser = argparse.ArgumentParser(description="PCB AOI 검사 대시보드 (YOLO11s)")
+    parser = argparse.ArgumentParser(description="PCB AOI 검사 대시보드 (AKAZE 정합 + YOLO11s 두 모델)")
     parser.add_argument("--dataset", type=Path, default=data.DEFAULT_DATASET,
-                        help="manifest.json이 있는 검출 데이터셋 (기본: dataset/DeepPCB-resplit/aligned_H)")
+                        help="manifest.json이 있는 검출 데이터셋 (기본: dataset/DeepPCB-resplit/warped_inverse_H, 틀어진 검사 영상)")
     parser.add_argument("--runs", type=Path, default=data.DEFAULT_RUNS,
-                        help="6-4 학습 폴더(yolo_날짜시간)가 있는 곳. 가장 최근 완료된 학습을 쓴다 (기본: outputs/yolo_resplit_experiment/training/aligned_H)")
+                        help="모델별 학습 폴더(<aligned_H|warped_inverse_H>/yolo_날짜시간)의 상위 폴더. 모델마다 가장 최근 완료된 학습을 쓴다 "
+                             "(기본: outputs/yolo_resplit_experiment/training)")
     args = parser.parse_args()
     app = QApplication(sys.argv)
     # Qt 기본 드롭다운 스크롤 효과는 끄고 widgets/motion.py의 애니메이션만 쓴다.

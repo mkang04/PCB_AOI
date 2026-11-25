@@ -21,7 +21,20 @@ description: PCB AOI 검사 GUI(PySide6 또는 Streamlit)를 만들거나 수정
 - **PySide6 대시보드(gui/)는 2026-11-19부터 YOLO11s 검출기를 쓴다**(6-3 검출기 비교에서 F1 최고,
   `docs/6-3_detector_comparison_results_test499.md`). 검출은 `6-4_train_yolo.py`의 `load_detector`·`detect`,
   평가는 `6-3_compare_detectors.py`의 `evaluate_image`(클래스 일치, IoU 0.3)와 3-3의 `evaluate_boxes`를 호출한다.
-  모델은 `outputs/yolo`의 가장 최근 완료 학습(`select_run`), 임계값 기본값은 6-3 비교 결과에서 val로 고른 값이다.
+  ~~모델은 `outputs/yolo`의 가장 최근 완료 학습, 임계값은 6-3 비교 결과~~ (2026-11-25 아래로 바뀜)
+- **2026-11-25부터 대시보드는 최종 검사 흐름 A(docs/6-5 5절)를 그대로 실행한다.** 틀어진 검사 영상 → AKAZE 자동 정합
+  → status ok면 정합 영상 모델(aligned_H), 아니면 틀어진 영상 모델(warped_inverse_H, 예비) → 상자를 정합 H의 역행렬로
+  틀어진 영상 좌표에 되돌려 같은 정답(warped_inverse_H 라벨)으로 채점. 정합·배정·좌표 되돌리기는
+  `tools/yolo_resplit_experiment/4_measure_pipeline_time.py`의 `inspect`(confidence=0으로 전체 후보)를 호출한다(`worker.run_pipeline`).
+  - 데이터: `dataset/DeepPCB-resplit/warped_inverse_H`(검사 입력·정답), 정합 영상 모델 확인용 `aligned_H` manifest.
+  - 모델: `outputs/yolo_resplit_experiment/training/<aligned_H|warped_inverse_H>/yolo_날짜시간`(모델마다 `select_run`).
+  - 데이터셋 영상은 두 모델의 미리 검출 결과(predictions_날짜시간)를 자동 정합 판정(정합 기록 폴더 ok/review/failed,
+    사람 승인·수동 보정 제외)대로 조합해 바로 보여준다(`data.load_system_cache`). test 224장 TP 1450 · FP 22 · FN 59로
+    Colab 실측과 같다. [다시 검사]와 직접 연 영상은 그 자리에서 정합부터 검사한다. 직접 연 영상은 파일 이름(ID)으로
+    0-1 라벨을 찾아 기준 temp를 정하고, 못 찾으면 정합 없이 예비 모델로 검사한다.
+  - 검사 칸 설명에 배정을 쓴다: `정합 성공 → 정합 영상 모델`, `정합 검토 판정 → 틀어진 영상 모델(예비)` 등.
+  - 정합 전 `cv2.setNumThreads(OPENCV_DEFAULT_THREADS)`: ultralytics가 OpenCV를 1스레드로 바꾸기 때문이다.
+  - 임계값 기본값 0.60은 diff_filter 결과의 val F1 최대값이다. AKAZE에는 opencv-contrib-python 5가 필요하다.
 - Streamlit(`streamlit_app.py`)은 아직 3-x(AKAZE) 파이프라인 그대로다. 아래 1장의 정합·차영상 관련 규칙은 Streamlit에만 해당한다.
 - 3-x 파이프라인 실행 순서는 `3-0_akaze_best.py` → `3-2_akaze_registration.py` → `3-3_akaze_defect_candidates.py`이다.
 - GUI는 알고리즘을 새로 만들지 않는다. tools/ 함수를 호출하고 결과를 화면에 보여주기만 한다.
@@ -163,7 +176,7 @@ PySide6 YOLO 대시보드(2026-11-19 결정)는 아래 순서다. 네 칸은 같
 | 위치 | 칸 제목 | 보여줄 것 |
 |---|---|---|
 | 왼쪽 위 | 기준 (temp) | DeepPCB 원본 temp를 데이터셋의 H로 검사 영상 좌표에 맞춘 것(표시용, 빈 곳 흰색 255) |
-| 오른쪽 위 | 검사 (test) | YOLO 입력 영상(DeepPCB-warped-detection) |
+| 오른쪽 위 | 검사 (test) | 틀어진 검사 영상(DeepPCB-resplit/warped_inverse_H). 설명에 흐름 A 배정 |
 | 왼쪽 아래 | 전체 후보 | 신뢰도 0.05(6-4 `MINIMUM_SCORE`) 이상 후보 전부. 임계값 이상 빨간 실선, 미만 `bbox_low #F5A524` 1px 점선, 이름표 없음 |
 | 오른쪽 아래 | 결과 (0.45 이상) | 임계값 이상 최종 결함 + 정답·미검출. 이름표 `번호 영문`, 번호는 신뢰도 내림차순 |
 
@@ -225,7 +238,8 @@ GUI는 아래 네 가지 상태 중 하나이다. 상태 문구는 두 GUI에서
 
 | 원인 | 문구 |
 |---|---|
-| (PySide6) 학습 폴더 없음(`outputs/yolo/yolo_날짜시간/summary.json`) | 검출 모델이 없습니다. 먼저 YOLO를 학습하세요. |
+| (PySide6) 학습 폴더 없음(`outputs/yolo_resplit_experiment/training/<모델>/yolo_날짜시간/summary.json`) | 검출 모델이 없습니다. 먼저 YOLO를 학습하세요. |
+| (PySide6) opencv-contrib 5 없음(`xfeatures2d.AKAZE_create`) | AKAZE 정합에 opencv-contrib-python 5가 필요합니다. 설치 후 다시 실행하세요. |
 | (PySide6) ultralytics·torch 미설치 | ultralytics·torch가 설치되지 않았습니다. requirements-yolo.txt로 설치하세요. |
 | (PySide6) 영상 읽기 실패 | 영상을 읽지 못했습니다. 다른 이미지를 선택하세요. |
 | (Streamlit) 분류 모델 없음(`outputs/akaze_inspection/classifier/model.yml`) | 분류 모델이 없습니다. 먼저 분류기를 학습하세요. |
@@ -360,6 +374,10 @@ YOLO 대시보드 (2026-11-19 결정, 정합 특징점 보기·[정합 비교]�
 - [설정값] 접기 구역은 [모델 정보](모델, 학습 폴더, 가중치, 입력 크기, 최소 신뢰도, 평가 기준, val mAP50)로 바꾼다.
 - 보기 전환은 [검사 | 모델 비교]이다. [모델 비교]는 `outputs/detector_comparison/*/summary.csv`의 test·IoU 0.3 행을
   비교 결과마다 카드 하나로 보여주고(최근 것이 위), 대시보드 모델(YOLO11s) 행을 `accent_soft`·굵게 강조한다.
+  (2026-11-25) 맨 위 카드는 `현재 검사 흐름 A`다. 두 모델 행(diff_filter의 필터 전 test)과 흐름 A 행
+  (`outputs/yolo_resplit_experiment/system_*/summary.json` 시스템 평가, 평균 시간은 `timing_*/summary.json`의
+  정합 포함 실측)을 두고, 핵심 수치 타일과 강조는 흐름 A 행이다. 값을 코드에 옮겨 적지 않고 결과 파일에서 읽는다.
+  경고 문구는 중립적으로 쓴다: "학습에 쓴 기판의 새 영상으로 잰 성능 · 처음 보는 기판은 아래 공식 분할 표".
 - [모델 비교] 카드 위계(2026-11-23 사용자 요청 "글씨가 너무 많아 뭘 봐야 할지 모르겠음", `widgets/compare_view.py`):
   제목(+ `사용 중` info 배지) → 핵심 수치 타일(F1·정밀도·재현율·오검출·미검출, F1 타일만 `accent_soft` 바탕·보라 18pt) →
   기준 한 줄(캡션) → 표 → 경고(검토 색 `Warn` 칸, 굵게) → `·` 짧은 설명 → 출처(8.5pt 회색).

@@ -331,14 +331,16 @@ class ResultPanel(QFrame):
     def show_result(self, result, judged):
         """result: 워커 결과(영상·후보·정답), judged: worker.judge 결과(최종 결함·판정)."""
         self.id_label.setText(result["id"])
-        self.source.setText(f"검출 {result['time_ms']:.0f} ms · {result['device']}")
+        self.source.setText(f"{result.get('time_label', '검출')} {result['time_ms']:.0f} ms · {result['device']}")
         final, verdicts = judged["final"], judged["verdicts"]
         gt = result.get("gt")
         # 영상 판정 배지: 최종 결함이 없으면 양품, 있으면 불량
         set_badge(self.badge, f"불량 {len(final)}개" if final else "양품", "failed" if final else "ok")
         self.badge.show()
         split = data.SPLIT_TEXT.get(result["sample"].split, result["sample"].split)
-        self.badge_note.setText(f"{split} 영상" + (f" · 정답 {len(gt)}개" if gt is not None else " · 정답 없음"))
+        # SPLIT_TEXT의 '직접 연 영상'은 이미 '영상'으로 끝나므로 덧붙이지 않는다.
+        split_text = split if split.endswith("영상") else f"{split} 영상"
+        self.badge_note.setText(split_text + (f" · 정답 {len(gt)}개" if gt is not None else " · 정답 없음"))
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         self.table.show()
